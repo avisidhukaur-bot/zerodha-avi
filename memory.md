@@ -928,27 +928,26 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
 
 ---
 
-## 🛒 04-NOV-2026: BHARAT OPTION BUYING ENGINE (NSL v6.1 — NON-MONTHLY BREAKOUT & CHHOTI BAHAN INVARIANTS)
+## 🛒 04-NOV-2026: BHARAT OPTION BUYING ENGINE (`NSL v6.6` — LIVE AUTHORITATIVE BASELINE; SUPERSEDES `v6.0`/`v6.1`)
+
+> 🔄 **Upgraded to `v6.6` (`18-Dec-2026`):** Old `v6.0`/`v6.1` parameters (`+50%`, `5-min watchdog`, `Strictly 1 Lot`) were retired. Full authoritative rules are in Section 27 & [PRODUCT_DEVELOPMENT_OPTION_BUYING_V6_6_COMPLETE.md](PRODUCT_DEVELOPMENT_OPTION_BUYING_V6_6_COMPLETE.md).
 
 ### 📋 1. Architectural Genesis & Coexistence Mandate
-- **Source Artifact:** Brother's Zip package `ZERODHA_OPTION_BUYING_PACKAGE` (`NSL v6.0`).
-- **Target Desk:** Chhoti Bahan / Sister's Trading Desk on Zerodha (`XK7125`).
-- **Core Dilemma:** Existing Option Selling setups (`M1`, `M2`, `M3`) sell **Monthly Expiry** contracts. Running Monthly Option Buying on the same broker account introduces orderbook clash, margin competition, and operator confusion.
+- **Target Desk:** Chhoti Bahan / Sister's Trading Desk on Zerodha (`XK7125`), standalone Port **`9008`** (`zerodha_buying_dashboard.service`, `zerodha_buying_engine.service`).
+- **Core Dilemma:** Existing Option Selling setups (`M1`, `M2`, `M3`, `Intraday 09:30`) sell **Monthly Expiry** contracts. Running Monthly Option Buying on the same broker account introduces orderbook clash, margin competition, and operator confusion.
 - **Master User Rule (Non-Monthly Invariant):**
   - **STRICTLY AVOID MONTHLY EXPIRY DATES.**
-  - Target weekly expiries ~3 to 4 weeks forward (approx 21-28 days).
-  - If the 4th week is the Monthly Expiry, **cascade to the 3rd Week** (approx 14-21 days forward) for maximum liquidity.
+  - Target the **4th weekly expiry forward (`~21–28 DTE`)**; if the 4th week itself is the Monthly Expiry, **cascade back to the 3rd Week (`~14–21 DTE`)**.
+  - *(Code Note: `market_data.py` strips all `monthly_expiries` first and selects `weekly_non_monthly[2]` — identical to 4th/3rd-cascade in every standard 4-week cycle, e.g., `2026-12-18` picks `2027-01-12` = 4th calendar expiry / `25 DTE`; only differs in rare 5-non-monthly stretches).*
 - **Strike Selection Rule (Modulo 100 Invariant):**
   - Far-dated weekly 50-ending strikes (`23750, 23850`) suffer from nil/thin liquidity and extreme bid-ask slippage.
-  - **STRICTLY EVEN 100 STRIKES ONLY** (`strike % 100 == 0`: `23600, 23700, 23800...`).
-- **Position Sizing:**
-  - Strictly **1 Lot** (`65 Qty`) to start. Capital risk capped at approx ₹10,400-₹13,000.
+  - **STRICTLY EVEN 100 STRIKES ONLY** (`strike % 100 == 0`: `26200, 26300, 26400...`) in `[₹160–₹200]` closest to `₹160`.
+- **Dynamic Position Sizing (Upgraded in `v6.4`):**
+  - Configurable **`1–5 Lots`** (`65–325 Qty`, `DEFAULT_LOTS = 1`, `HARD_MAX_QTY = 325`) via Port `9008` UI (`lots = "2"` / `130 Qty` currently live).
 - **Long-Only Coexistence Shield:**
   - `get_open_buying_position()` filters `quantity > 0` AND matching token. Any short position (`quantity < 0`) is 100% invisible and untouchable.
-  - Tag: `NSLBUY`.
+  - Tag: `NSLBUY` | Product: `NRML` | Orders: Marketable `LIMIT` (`+5%` BUY / `-8%` SELL, zero `MARKET`).
   - Database: Private `zerodha_buying.db` (isolated from `zerodha_trader.db`).
-- **UI Architecture Decision:**
-  - Dedicated standalone page/dashboard rather than cramming into Port 9007 to eliminate cognitive clutter ("bhashan") and prevent cross-app state corruption.
 
 
 ---
@@ -1010,25 +1009,21 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
 
 ---
 
-## 🏛️ 15. 09-NOV-2026: BHARAT OPTION BUYING 3-HALT CADENCE UPGRADE (NSL v6.2 — MIDDAY 01:15 PM DECISION GATE)
+## 🏛️ 15. 09-NOV-2026: BHARAT OPTION BUYING 3-HALT CADENCE UPGRADE (`NSL v6.2` ➔ ACTIVE IN `NSL v6.6`)
 
 ### 📋 1. Incident Motivation & Problem Statement (Gurjeet Mamu's Invariant)
-- **Current Limitation (v6.1)**: Only 2 daily decision halts exist: Gate 1 at `10:45 AM IST` and Gate 2 at `03:00 PM IST`.
-- **The Gap Vulnerability**: If the morning market trends strongly at 10:45 AM but experiences a sharp midday reversal or momentum exhaustion between 11:30 AM and 01:30 PM, holding without an evaluation gate leads to theta decay and unnecessary profit erosion before 03:00 PM.
-- **Mamu's Mandate**: Introduce a **Midday Halt at 01:15 PM IST (`13:15 IST`)** to compare current price with the 09:30 AM reference candle close ($Ref_{930}$).
+- **Previous Limitation (v6.1)**: Only 2 daily decision halts existed (`10:45 AM` and `03:00 PM`), leaving a midday gap where morning momentum exhaustion bled until `03:00 PM`.
+- **Mamu's Mandate**: Added **Midday Halt at 01:15 PM IST (`13:15 IST`)** comparing live price against the 09:30 AM 1-minute reference candle close ($Ref_{930}$).
 
-### ⚙️ 2. Architectural Specification (NSL v6.2 — 3 Decision Halts)
+### ⚙️ 2. Active 3-Halt Cadence (`v6.6` Live Parameters Applied)
 | Decision Halt | Exact Timing | Trigger Condition vs $Ref_{930}$ | Action Taken |
 |---|---|---|---|
-| **Halt 1 (Morning Gate)** | **`10:45 AM IST`** | $LTP_{1045} > Ref_{930}$ | Initial Directional Entry (1 Lot / 65 Qty) |
-| **Halt 2 (Midday Halt)** | **`01:15 PM IST`** | If Held: $LTP_{1315} \le Ref_{930}$<br>If Opposing: $LTP_{1315}^{Opp} > Ref_{930}^{Opp}$<br>If Flat: $LTP_{1315} > Ref_{930}$ | **Momentum Exhaustion Guard**:<br>1. Exit running leg if below $Ref_{930}$<br>2. Flip to opposing trend if breakout verified (with 30s cash settlement buffer)<br>3. Enter fresh if account was flat |
-| **Halt 3 (Afternoon Gate)** | **`03:00 PM IST`** | $LTP_{1500} > Ref_{930}$ | Overnight Carry vs Same-Day Cash-Out Review |
-| **Continuous Watchdog** | **Every 5 Minutes** | $+50\%$ Profit Hit ($LTP \ge Entry \times 1.50$) | Immediate Limit Sell $\rightarrow$ 30s Buffer $\rightarrow$ Rollover to fresh Modulo 100 strike |
+| **Halt 1 (Morning Gate)** | **`10:45 AM IST`** | $LTP_{1045} > Ref_{930}$ | Initial / Flip Directional Entry (`1–5` Configured Lots) |
+| **Halt 2 (Midday Halt)** | **`01:15 PM IST`** | Held: $LTP_{1315} \le Ref_{930}$; Opp/Flat: $LTP_{1315} > Ref_{930}$ | Exit if held leg $\le Ref_{930}$, `30s` wait, flip/enter if qualifying (`max %` tie-breaker when flat) |
+| **Halt 3 (Afternoon Gate)** | **`03:00 PM IST`** | $LTP_{1500} > Ref_{930}$ | Overnight Carry (`NRML`) vs Cash Exit (`+30s` & flat scan) |
+| **Continuous Watchdog** | **Every `30s` (`5s` Turbo at $\ge +40\%$)** | **`+45%` Profit Hit** ($LTP \ge Entry \times 1.45$) | Instant Marketable Limit Sell $\rightarrow$ `30s` Settlement $\rightarrow$ Rollover to fresh Modulo-100 strike |
 
-### 🛡️ 3. Invariants & Implementation Protocol
-1. **Lego Protocol Gate**: Spec drafted; ZERO code modification performed until explicit operator/Mamu approval.
-2. **Harmonious Alignment**: 01:15 PM IST synchronizes identically with Weekly ST Engine (W1)'s 2nd daily pulse (`13:15 IST`).
-3. **Coexistence & 1-Lot Cap**: Strictly 1 Lot (65 Qty); Triple Long-Only Shield; Modulo 100 strikes (`strike % 100 == 0`); Non-monthly weekly expiries (~3rd to 4th week forward).
+> ℹ️ *Watchdog upgraded from 5-min / `+50%` (`v6.2`) $\rightarrow$ `30s` (`v6.3`) $\rightarrow$ `+45%` + `40%` Pre-Arm `5s` Turbo (`v6.6`, Section 27).*
 
 ---
 
@@ -1141,3 +1136,151 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
    - Replaced all raw `ORDER_TYPE_MARKET` calls with `execute_marketable_limit_with_chaser()`.
 4. **Verification**:
    - Verified via unit test suite `test_marketable_limit_chaser.py` (2/2 PASSED) and `test_super_sukhoi_cheenna_v7_1.py` (3/3 PASSED).
+
+---
+
+## 🛠️ 21. 02–04 DEC 2026: 15:01 CUTOFF & MORNING SENTINEL REPAIRS + ZERO-ERROR VPS AUDIT
+
+### 📋 1. Incident & Repair 1 (`02-Dec-2026`: `trading_cutoff` `NameError` in `main.py`)
+- **Symptom**: At `15:01:08 IST`, `zerodha_engine.log` threw `NameError: name 'trading_cutoff' is not defined` inside the `E1-b` OS Audit gate, crashing the loop every 15s and delaying the `15:01` OS1 line-cut exit (`25350 PE`) and auto-deploy.
+- **Root Cause**: `main.py` referenced `trading_cutoff` without defining it, and `ACTIVE_TRADING_CUTOFF_TIME = "15:02"` only left a 1-minute window instead of the documented `15:01–15:05 IST` window.
+- **Fix Deployed (`config.py` & `main.py`)**:
+  - Added `OS_DECISION_WINDOW_END = "15:05"` in `config.py`.
+  - Defined both `trading_cutoff = getattr(cfg, "ACTIVE_TRADING_CUTOFF_TIME", "15:02")` and `os_decision_end = getattr(cfg, "OS_DECISION_WINDOW_END", "15:05")` in `main.py` (`E1-b`).
+  - Verified live execution: OS1 covered `25350 PE` (130 qty) @ `₹245.43` and auto-deployed `26350 CE` (-130) + `26850 CE` (+130) cleanly.
+
+### 📋 2. Incident & Repair 2 (`03-Dec-2026`: Morning Clean-Slate Sentinel SQL Fix in `block_manager.py`)
+- **Symptom**: `morning_refresh.py` logged `[BLOCK_MGR][ERROR] Error in morning clean-slate sentinel: no such column: created_at`.
+- **Root Cause**: `run_daily_strike_reset()` queried `strikes.created_at`, whereas `created_at` exists on the `blocks` table (`blocks.block_id`).
+- **Fix Deployed (`block_manager.py`)**: Updated `run_daily_strike_reset()` to expire stale `PENDING` strikes via `block_id IN (SELECT block_id FROM blocks WHERE status != 'ACTIVE' OR DATE(created_at) < DATE('now', '+5 hours', '+30 minutes'))` (IST-safe). Verified `SENTINEL_TEST_RESULT: 0` with zero errors and both services `active`.
+
+### 📋 3. OS Dual-Sided Strangle & `04-Dec-2026` HostAsia Morning Verification
+- **OS Dual-Sided Confirmation (`03-Dec-2026 15:01 IST`)**: Confirmed intentional design (`memory.md` V5.3a / V5.5): `OS1` held decaying `26350 CE` (`₹144.00 <= ₹155.35`), skipped duplicate `CE` via Side Overlap Guard, and auto-deployed empty `PE` wing (`25050 PE` -130 @ `₹139.95` + `24550 PE` +130 @ `₹62.77`).
+- **HostAsia VPS (`5.75.250.104`) Audit (`04-Dec-2026 08:40 IST`)**:
+  - Uptime: 34+ days, Disk 30 GB free (18% used), Load 0.03.
+  - All 4 systemd services (`zerodha_engine`, `zerodha_dashboard`, `zerodha_buying_engine`, `zerodha_buying_dashboard`) **ACTIVE**.
+  - Zero `[ERROR]` / `[CRITICAL]` entries across `03-Dec` and `04-Dec` logs.
+  - Kite auto-login `06:11:38 IST` (`XK7125`), instruments CSV updated `08:00 IST`, all 9 live Kite contracts 100% synced with DB (`M1`, `OS1`, `W1`, `OB`).
+  - Option Buying Watchdog proposal later realized cleanly as `30s` (`v6.3`) and `5s` Pre-Arm Turbo (`v6.6`) — see Sections 22 & 27.
+
+---
+
+## 🛠️ 22. 08-DEC-2026: OPTION BUYING `30s` WATCHDOG MILESTONE (`v6.3` ➔ SUPERSEDED BY `v6.6`)
+- Upgraded loop sleep from `5 minutes` to **`30 seconds`** (`WATCHDOG_INTERVAL_SECONDS = 30` aligned to `:00`/`:30`) plus daily in-memory caching of `target_exp`. *(Profit target & Turbo polling subsequently upgraded in `v6.6`, Section 27).*
+
+---
+
+## ⚡ 23. 08-DEC-2026: WEEKLY ST-2H ENGINE (`W1 V8.6`) — `ST (8,1.0)` + `75%` PROFIT BOOK + `<= 0.60%` DISTANCE GUARD
+
+### 📋 1. Upgrade Context & Blueprint Alignment
+- **Reference Blueprints**:
+  - `PRODUCT_UPGRADATION_W1_V8_6_BLUEPRINT.md` (12th-class plain-language guide matching HDFC `V8.6`)
+  - `PRODUCT_DEVELOPMENT_W1_V8_6_DEEP_SPEC.md` (live 19-trade Zerodha W1 audit + 327-bar Kite 2H backtest)
+- **Strict Isolation**: Only `weekly_st_engine.py`, `test_weekly_st_engine_v86.py`, and `memory.md` modified; **0 bytes touched** in `block_manager.py`, `os_engine.py`, `super_sukhoi_engine.py`, `main.py`, or `ZERODHA-OPTION-BUYING/`.
+
+### ⚙️ 2. Implemented Changes (`weekly_st_engine.py` — `W1 V8.6`)
+1. **SuperTrend `(8, 1.0)` Default**: Switched `calculate_supertrend_2h()` default multiplier from `2.0` to `1.0` and made period/multiplier dynamic via DB (`wst_st_period="8"`, `wst_st_multiplier="1.0"`).
+2. **Step 0 White Glass Broker Ground-Truth Check (`_get_broker_short_state`)**: Queries `kite_executor.kite.positions()["net"]` -> `SHORT` / `FLAT` / `UNKNOWN`. On `UNKNOWN`, aborts pulse safely with **0 orders**. On `FLAT`, auto-closes orphaned DB row as `BROKER_GROUND_TRUTH_RECONCILIATION`.
+3. **75% Short-Leg Profit Book + `WAIT_ST_DISTANCE` Cooldown**: When same-regime open short leg has live LTP `> 0.0` (anti-zero/stale LTP guard) and decay `>= 75.0%` (`wst_profit_book_pct="75.0"`), closes spread (Short Cover FIRST -> Hedge Sell SECOND) with `exit_reason="PROFIT_BOOK_75PCT"`, persists `wst_wait_state="WAIT_ST_DISTANCE"`, alerts Telegram, and returns immediately (0 same-bar re-entry).
+4. **`<= 0.60%` Post-Exit Distance Guard + Fresh Flip Override**: While `WAIT_ST_DISTANCE` is active on flat W1, skips same-regime entry if `abs(spot - supertrend) / spot * 100 > 0.60%` (`wst_max_st_dist_pct="0.60"`). Re-enters on pullback `<= 0.60%` OR immediately overrides cooldown on fresh ST regime flip.
+5. **Hard Safety Guards & UI Cockpit**: Added One-OPEN duplicate entry guard (`[REJECT-DUPLICATE-W1]`), cooldown wait clear on manual UI stop / kill switch, live **Short-Leg Decay % Progress Bar**, `WAIT_ST_DISTANCE` Cooldown Card + `[ 🔓 Clear Cooldown Wait ]` button, and editable Row 4 V8.6 settings.
+
+### 🧪 3. Verification & Production Rollout
+- **Isolated Unit Tests**: `test_weekly_st_engine_v86.py` (`TESTING=1`) — **9/9 tests PASSED** locally and on VPS.
+- **VPS Deploy**: Dual-service restart (`zerodha_engine.service` + `zerodha_dashboard.service` Port `9007`) — both **ACTIVE**, `weekly_st_algo_enabled` preserved **`OFF`** until operator turn-on.
+
+---
+
+## 📦 24. 11-DEC-2026: OPTION BUYING DYNAMIC LOT SIZING (`NSL v6.4-DYNAMIC-LOTS`, PORT `9008`)
+
+### 📋 1. Context & Live Profit Trigger
+- **Morning Profit Rollover (`11-Dec-2026`, pre-v6.6 +50% era)**: `NIFTY2710525500PE` (`1 Lot / 65 Qty` @ `₹174.60`) hit then-active `+50%` Target (`SELL @ ₹288.30`, **`+₹7,390.50` / `+65.1%` Gross Profit**), automatically rolling into `NIFTY2710525100PE` (`05 JAN 25100 PE`) @ `₹173.00`. *(Active profit target since `17-Dec-2026` is **`+45%`**, see Section 27).*
+- **Operator Directive**: Enable Dashboard lot sizing (`1–5 Lots`), set default to `2 Lots`, and scale up the live deployed `25100 PE` position from `1 Lot (65 Qty)` to `2 Lots (130 Qty)`.
+
+### ⚙️ 2. Architectural Changes (`ZERODHA-OPTION-BUYING` on VPS)
+- **`config.py`**: Bumped `APP_VERSION = "6.4-DYNAMIC-LOTS"`, raised ceiling `MAX_ALLOWED_LOTS = 5` (`HARD_MAX_QTY = 325`), added `clamp_lots()`.
+- **`executor.py`**:
+  - `get_configured_lots()` / `get_configured_qty()` reads DB `"lots"` clamped `[1, 5]`.
+  - `execute_leg_entry()` dynamically orders `configured_lots * 65` with anti-duplicate ceiling guard (`total_open_buying_qty >= target_qty`); `execute_leg_exit()` safely sells exact live broker quantity (`pos["quantity"]`).
+  - Added `scale_active_leg_to_target(kite, leg, target_lots)` to buy exact positive delta qty and update weighted average `entry_premium` in SQLite.
+- **`dashboard.py` (Port `9008`)**: Added **`Position Sizing (Lot Kam / Zyada Control)`** panel (`1–5` Lots selector, live Qty/Capital preview, `APPLY & SAVE LOTS`, and `TOP-UP ACTIVE` scale button).
+
+### 🧪 3. Verification & Live Execution (`11-Dec-2026`)
+- **`test_ob_dynamic_lots.py`**: **4/4 tests PASSED** (`0.008s`) on VPS + `py_compile` clean.
+- **DB Setting**: `lots = "2"` (`130 Qty`).
+- **Live Top-Up Executed**: Bought `+65 Qty` of `NIFTY2710525100PE` @ `₹135.30` -> Broker position verified **`130 Qty` (`2 Lots`)**, Weighted Average Entry updated to **`₹154.15`** (pre-v6.6 `+50%` target was `₹231.23`; current `v6.6` uses `+45%`).
+- **Services**: `zerodha_buying_engine`, `zerodha_buying_dashboard` (`9008`), `zerodha_engine`, `zerodha_dashboard` (`9007`) all **`active`**.
+
+---
+
+## 🎯 25. 12-DEC-2026: W1 MINIMUM NET PREMIUM COLLECTION `>= ₹60.0` + KOTAK `v2.7.0` RESEARCH AUDIT
+
+### 📋 1. Kotak `v2.7.0` Research Findings (Real Kite 6M Spot + 4 NFO Expiries + 21 Live W1 Trades)
+- **`2-Pulse Confirmation` ❌ Rejected**: On 6M real NIFTY `2hour` data (`05 Jun – 11 Dec 2026`), `ST(8,1.0)` `2-Pulse` saved only `4/56` flips (`56 -> 52`) while introducing up to **`-260.2 pts` extra adverse wait move**; on real NFO option replay (`12-15` & `12-22`), `1-Pulse` (`-₹8,789`) beat `2-Pulse` (`-₹10,866`) and kept worst loss smaller (`-₹1,706` vs `-₹4,351`). Zero 1-pulse whipsaws existed among all 21 real Zerodha W1 DB trades (`23.9h – 120h` holds).
+- **`ST(8, 2.0)` ❌ Rejected**: Reverted `ST(8,2.0)` combos lost `-₹48,505` to `-₹70,632` across 4 NFO expiries (`-₹22,702` across `12-15/12-22` vs `-₹8,789` for `ST(8,1.0)`). Existing `W1 V8.6 ST(8,1.0)` remains superior.
+- **`Minimum Net Collection >= ₹60.0` ✅ Implemented**: On Current Week (`3 DTE`), `0.20–0.25` Delta only yields `₹35–₹44` net credit (`1:11` R:R). Enforcing `Short LTP - Hedge LTP >= ₹60.0` blocks low-yield spreads and automatically triggers Next-Week fallback (`10 DTE`), capturing **`~0.23–0.25` Delta** with **`₹64–₹72` Net Credit**.
+
+### ⚙️ 2. Implemented Changes (`ZERODHA-OS` — `W1` Strictly Isolated)
+- **`weekly_st_engine.py`**:
+  - Added `"min_net_credit": float(db.get("weekly_st_min_net_credit", "60.0") or 60.0)` to `get_weekly_st_settings()`.
+  - Upgraded `hunt_weekly_st_spread()` `_scan_expiry()` to batch-quote both Short & ±500-pt Hedge legs in one Kite call and enforce `net_credit = round(ltp - h_ltp, 2) >= eff_min_nc` (`60.0`), triggering Next-Week/Monthly fallback when Current Week safe strikes yield `< ₹60.0`.
+  - Wired `min_net_credit` through `evaluate_weekly_st_pulse()` (Rollover, Flip, Flat Deploy), Row 2.5 preview scans, and added **`Min Net Collection (₹)`** input in Row 4 Cockpit Settings UI.
+- **`terminal_backend.py`**: Passed `min_net_credit=float(cfg_st.get("min_net_credit", 60.0))` in `get_weekly_st_cockpit_data()`.
+- **`test_weekly_st_engine_v86.py`**: Added `test_10_min_net_credit_60_guard_and_fallback` and `test_11_min_net_credit_skips_54_picks_68_in_same_expiry` (**`11/11 OK`** in `1.803s` under `TESTING=1`).
+
+### 🧪 3. Live VPS Verification (`12-Dec-2026`)
+- **`zerodha_trader.db`**: Persisted `weekly_st_min_net_credit = "60.0"`.
+- **Daily Verification / Upgrade (`Delta <= 0.25 + Min Net Credit >= ₹60.0`)**:
+  - Added pure-Python Black-Scholes Implied Vol + Delta solver (`_compute_option_delta`) and `weekly_st_max_delta = "0.25"` in `weekly_st_engine.py`, `terminal_backend.py`, and Row 4 Cockpit UI (`Max Short Delta (Δ)`).
+  - Updated `hunt_weekly_st_spread()` to require **BOTH** `abs(delta) <= 0.25` AND `(short_ltp - hedge_ltp) >= 60.0` before qualifying; automatically falls back to Next Week when Current Week fails either rule.
+  - **`test_weekly_st_engine_v86.py`**: **`13/13 PASSED`** (`1.948s`) under `TESTING=1`.
+  - **Dual-Service Restart (`5.75.250.104`)**: `__pycache__` purged; `zerodha_engine.service` & `zerodha_dashboard.service` (`9007`) both **`active`**, Kite auto-login & Telegram startup clean (`weekly_st_min_net_credit = "60.0"`, `weekly_st_max_delta = "0.25"`).
+
+---
+
+## ⚡ 26. 15–16 DEC 2026: INTRADAY `09:30` ANCHOR ENGINE (SISTER EDITION `v8.9.8` + `V9.2` + `V9.3` CLOSED-5M FIX)
+
+> 🚨 **MANDATORY RULEBOOK COMPLIANCE (`PRODUCT_DEV_AND_RULEBOOK_INTRADAY_0930_SISTER_EDITION.md`):**  
+> NEVER propose or alter any of the 12 Core Laws below. Read ALL of them BEFORE giving any advice on `Intraday 09:30`.
+
+### 🔒 1. The 12 Non-Negotiable Core Laws (LOCKED — DO NOT SUGGEST CHANGES)
+1. **Law 1 (Isolated Page & DB)**: Dedicated tab (`⚡ Intraday 09:30 Short (NIFTY)`) backed by isolated SQLite WAL DB `zerodha_intraday_naked.db` (`0.00%` clash with `M1–M3`, `OS1–OS5`, `W1`, `Option Buying 9008`).
+2. **Law 2 (1-Lot Starter + Progressive Ladder)**: Default `lots = 1` (`65 Qty`); scales strictly via Sister Progressive Lot Advisor (`+₹15k / 10d` → `2L`, `+₹35k / 20d` → `3L`, etc.).
+3. **Law 3 (Intraday Window `09:30–14:55 IST`)**: Zero trades before `09:30:00 IST`. Unconditional `14:55:00 IST` hard square-off with **Retry-Until-FLAT**. Zero overnight carry.
+4. **Law 4 (`15th`-of-Month Expiry Switch — LOCKED)**: `day <= 15` → **Current Month Monthly (`T+0`)**; `day > 15` (`16th+`) → **Next Month Monthly (`T+1`)**. *Intentionally avoids last-2-weeks gamma explosion & Option Buying clash. NEVER advise changing to Weekly or keeping `T+0` past `15th`!*
+5. **Law 5 (`100`-Multiple Near `₹200`)**: `strike % 100 == 0`, strictly OTM, `target_premium = ₹200` (`[150 .. 260]` band, `₹80` fallback), 4-source Collision Blacklist.
+6. **Law 6 & Prohibition #7 (`Zero Buffer = ₹0.0` — LOCKED)**: `EXACT_0930_OPEN` anchor (`or BAR_0930_5M_CLOSE`). Pure `5-min` crossover with **`entry_buffer = 0.0`**, **`exit_buffer = 0.0`**. *NEVER re-introduce `₹2 / ₹3 / ₹5 / 1%` anchor buffers!*
+7. **Law 7 (`Strict 5-Min Discrete Cadence`)**: `strict_5m_silent_mode = ON` (`09:35, 09:40, ..., 14:50`). 100% silent between bars.
+8. **Law 8 (`Single-Side Exclusive 1x`)**: `single_side_only = ON`. Strictly ONE wing (`CE` or `PE`) open at a time; tie-breaker picks highest `(Anchor - LTP) / Anchor`.
+9. **Law 9 (`Same-Bar Flip`)**: After `SHORT` exits on bar `T` and BOTH DB + Kite confirm `0 Qty`, opposite wing may enter on bar `T`.
+10. **Law 10 (`Same-Expiry Monthly Hedge <= 1000`)**: `use_static_hedge = ON`, `hedge_dist = 1000` (`800–1000`). BUY Hedge FIRST → SELL Short SECOND; COVER Short FIRST → SELL Hedge SECOND.
+11. **Law 11 (`25% Single-Leg Target + 30% Emergency SL`)**: `target_basis = SINGLE_LEG`, `profit_target_pct = 25.0`, `emergency_sl_pct = 30.0`.
+12. **Law 12 (`MIS` + Margin CB)**: Default `MIS` persisted per wing, Margin CB locks `FAILED_MARGIN` cleanly.
+
+### 🛡️ 2. V9.2 Late-Start Shield (`15-Dec-2026`)
+- `09:30–09:40` Grace Window; `> 09:40` fresh arm enters `LATE_START_HOLD` instead of chasing stale morning anchors (`14:31` incident fix) until operator clicks `Set Fresh Live Anchor Now` or manual override. Optional `max_entry_decay_pct` (default `0.0` = OFF).
+
+### 🐛 3. Bug #1 Fix ONLY (`V9.3 — Closed 5-Min Candle Close at 5-Min Slot Boundary`, `16-Dec-2026`)
+- **Forensic Finding (`16-Dec-2026` Live Audit)**: At `09:35:03 IST`, `evaluate_cycle()` evaluated Step 4B using a single live tick (`kite.ltp()`) instead of the completed `09:30–09:34` 5-min bar close. `27JAN 25300 PE` had closed `09:34` at `₹203.35` (`> ₹203.00` anchor → NO entry), while `27JAN 26800 CE` closed `09:34` at `₹191.40` (`< ₹192.50` anchor → CE entry). A 1-second wick to `₹201.95` inside `09:35` (`O=203.35, L=201.95, C=204.50`) falsely triggered PE SELL (`-₹1,017.25` whip at `09:40`) and turned `+₹1,540.50` into `-₹217.75`.
+- **Surgical Fix (`intraday_naked_engine.py` ONLY — Zero Rule Changes)**:
+  - Added `_fetch_closed_5m_bar_close(token, slot_dt)` querying Kite `minute` bars strictly inside `[slot_dt - 5m .. slot_dt)` (`< slot_dt`, e.g. `09:34` close at `09:35`).
+  - Added `10s` bar-finalization wait (`now.second < 10` on live `5-min` boundary defers before setting `last_eval_slot`) so Kite's `:34/:39/...` candle is 100% finalized when `main.py` (`10s` loop) polls at `:10–:19`.
+  - Step 4B crossover (`< Anchor` / `> Anchor`) evaluates against `ce_5m_close` / `pe_5m_close` (falling back to live LTP only if historical unavailable/testing), while Emergency SL (`+30%`), `25%` Profit Target, and Marketable Limit order pricing keep live LTP.
+
+---
+
+## 🎯 27. 17–18 DEC 2026: OPTION BUYING AUTHORITATIVE LIVE SPEC (`NSL v6.6-45PCT-TURBO-ROLLOVER`, PORT `9008`)
+
+> 🏆 **SINGLE SOURCE OF TRUTH FOR OPTION BUYING (ALL EARLIER `v6.0–v6.5` SPECS RETIRED)** — Full Blueprint: [PRODUCT_DEVELOPMENT_OPTION_BUYING_V6_6_COMPLETE.md](PRODUCT_DEVELOPMENT_OPTION_BUYING_V6_6_COMPLETE.md)
+
+- **Version & Isolation**: `APP_VERSION = "6.6-45PCT-TURBO-ROLLOVER"`, Tag `NSLBUY`, Product `NRML`, Isolated DB `zerodha_buying.db`, Dashboard `Port 9008`, Engine Lock `Port 9016`. Marketable `LIMIT` orders only (`BUY +5%`, `SELL -8%`; zero `MARKET`).
+- **Expiry Rule**: Strictly avoid Monthly Expiries. Rulebook targets **4th weekly forward (`~21–28 DTE`), cascading back to 3rd week (`~14–21 DTE`) if the 4th week is Monthly**. Code (`get_target_non_monthly_weekly_expiry`) filters `monthly_expiries` out and takes `weekly_non_monthly[2]` (matches 4th/3rd-cascade in standard 4-week cycles — e.g., on `2026-12-18` selects **`2027-01-12` = Pos 4 / `25 DTE`**; only picks `Pos 3` in rare 5-non-monthly-week stretches).
+- **Strike & Anchor**: `strike % 100 == 0` in `[₹160–₹200]` closest to `₹160` (`volume > 0` & `open > 0` preferred, fallback `> ₹100`). Baseline = exact **`09:30 AM` 1-min candle `close`** of that option contract.
+- **3 Scheduled Decision Gates (`10:45 AM`, `01:15 PM`, `03:00 PM IST`) & Stop-Loss**:
+  - **No intra-bar % hard SL** in `engine.py`: exits happen ONLY at the scheduled decision gates when `LTP <= 09:30 Ref` (or opposite-wing flip at `10:45`/`13:15` after `30s` settlement wait, or manual Square-Off).
+  - **`15:00` Gate 3**: `LTP > 09:30 Ref` $\rightarrow$ **HOLD & CARRY OVERNIGHT (`NRML`)**; `LTP <= 09:30 Ref` $\rightarrow$ Exit + `30s` sleep + flat breakout check.
+- **Profit Target & `5s` Turbo Watchdog (`config.py` / `engine.py` / `zerodha_buying.db`)**:
+  - **`PROFIT_TARGET_PCT = 45.0`**: Instant Marketable Limit SELL at **`>= +45.0%`** $\rightarrow$ `30s` settlement $\rightarrow$ immediate fresh Modulo-100 rollover in the same direction (`entry * 1.45` target).
+  - **`PRE_ARM_PROFIT_PCT = 40.0` / `TURBO_WATCHDOG_SECONDS = 5`**: Normal cadence is **`30s`** (`:00`/`:30`); hitting `>= +40.0%` drops sleep to **`5 seconds`** until `+45%` triggers or drops below `+40%`.
+- **Dynamic Lots (`v6.4+`)**: `1–5` Lots (`MAX_ALLOWED_LOTS = 5`, `HARD_MAX_QTY = 325`), currently live at **`lots = 2` (`130 Qty`)**.
+- **Historical Notes Updated**: `Section 24` (`11-Dec-2026` live scale `1 -> 2 Lots` @ `₹135.30`, `4/4 tests PASSED`) & `Section 17` (`11-Nov-2026` `_leg_prefix` / `_opt_type` normalization fix) executed cleanly during earlier releases now consolidated under `NSL v6.6`.

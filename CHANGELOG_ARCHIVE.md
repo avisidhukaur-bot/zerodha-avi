@@ -53,10 +53,11 @@
 
 ---
 
-## 🛒 12. BHARAT OPTION BUYING ENGINE (NSL v6.1 — NON-MONTHLY BREAKOUT)
-- Asset & Base Sizing: NIFTY 50 • Strictly 1 Lot (65 Qty).
-- Non-monthly expiries, target premium ₹160–₹200.
-- Standalone page on Port 9008 and `zerodha_buying.db`.
+## 🛒 12. BHARAT OPTION BUYING ENGINE (`NSL v6.6` — CURRENT SPEC)
+- Asset & Dynamic Sizing: NIFTY 50 • `1–5` Lots (`65–325 Qty`, live `2 Lots = 130 Qty`), `NRML`.
+- Non-monthly weekly expiries (`4th weekly ~21–28 DTE`, cascading to `3rd` if 4th is Monthly), Modulo-100 strikes (`₹160–₹200` closest to `₹160`).
+- 3 Decision Halts (`10:45`, `13:15`, `15:00`) vs `09:30` 1m ref close + `+45%` Profit Rollover (`40%` Pre-Arm `5s` Turbo / `30s` normal Watchdog).
+- Standalone page on Port `9008` and isolated `zerodha_buying.db` — see `PRODUCT_DEVELOPMENT_OPTION_BUYING_V6_6_COMPLETE.md`.
 
 ---
 

@@ -9,12 +9,14 @@
 ## ⚡ SYSTEM BEHAVIOR & OUTPUT PROTOCOL
 
 ### 0. MANDATORY PRE-TASK RESEARCH & MEMORY INVARIANT (GURJEET MAMU'S LAW)
-> 🚨 **PERMANENT SYSTEM INVARIANT — ZERO EXCEPTION PROTOCOL:**  
-> Before executing, proposing, or answering ANY task or question, the agent MUST forcefully read and inspect `GEMINI.md` and `memory.md`.
+> 🚨 **PERMANENT ZERO-TOLERANCE CODING & ADVISORY LAW — NO EXCEPTIONS:**  
+> Before coding, debugging, reviewing, OR giving ANY advice on ANY task, the agent **MUST FIRST READ** `GEMINI.md`, `memory.md`, **AND the dedicated strategy rulebook** (for Intraday `09:30`: `PRODUCT_DEV_AND_RULEBOOK_INTRADAY_0930_SISTER_EDITION.md`).
+- **HARD BAN ON UNNECESSARY / CONTRADICTORY ADVICE**: **NEVER** "use your own brain" to invent or suggest changing locked Rulebook invariants (such as Intraday `09:30` **Law 4: 15th-of-Month Expiry Switch `T+0`/`T+1`**, **Law 6 & Prohibition #7: `₹0.0` Zero Buffer**, **Law 8: `1x` Single-Side**, **Law 10: `<= 1000` Static Hedge**, **Law 11: `25%` Single-Leg Target / `+30%` Emergency SL**, or **V8.6 `W1` / `M-Unit` 3-Pulse rules**). If a rule is already settled in `memory.md` or the Rulebook, **OBEY IT BLINDLY AND DO NOT ADVISE AGAINST IT.**
+- **READ MEMORY FIRST OR STAY SILENT**: If you have not verified `memory.md` + the Rulebook for that subsystem first, you are **STRICTLY FORBIDDEN** from giving trading or strategy recommendations.
 - **Zero Improvisation / Zero Hallucination**: Never guess, assume, or invent rules from memory.
-- **Strict Ground Truth Verification**: Every operational logic, buffer rule, execution trigger, and invariant must be cross-verified against `GEMINI.md` and `memory.md` first.
-- **Discrepancy Guard**: If a user request or newly encountered state differs from established memory invariants, the agent must explicitly cite the memory rule and ask/confirm before proceeding.
-- **Lego Protocol Gate**: Always diagnose first, present the blueprint, obtain explicit approval, and then execute via the single-brick Lego Protocol.
+- **Strict Ground Truth Verification**: Every operational logic, buffer rule, execution trigger, and invariant must be cross-verified against `GEMINI.md`, `memory.md`, and the Rulebook first.
+- **Discrepancy Guard**: If a user request or newly encountered state differs from established memory/rulebook invariants, the agent must explicitly cite the exact Law/Rule and ask/confirm before proceeding.
+- **Lego Protocol Gate**: Always diagnose first, present the blueprint, obtain explicit approval, and then execute ONLY what was approved via the single-brick Lego Protocol.
 
 ### 0b. PERMANENT NO-DESKTOP-FILES & IN-CHAT WHATSAPP PROTOCOL (CHHOTI BAHAN'S RULE)
 > 🚨 **PERMANENT USER INVARIANT — NEVER WRITE FILES TO USER'S DESKTOP:**  
