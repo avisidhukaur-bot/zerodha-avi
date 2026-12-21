@@ -188,38 +188,8 @@ candidates_pool = fifty_series if not fifty_series.empty else subset
 
 ---
 
-## 🔴 29-SEP-2026 FORENSIC AUDIT — M1 CALL SELLING TIMING & 5-MIN STAY ANALYSIS
-
-### 📋 29-Sep-2026 Incident — Timeline & Forensic Facts
-1. **09:15 to 09:24 IST**:
-   - Market opened at **22,732.45** (High: 22,753.20, Low: 22,656.20).
-   - Spot Nifty was oscillating above 22,660.
-   - **No active M1 block existed** in the database during this period.
-2. **09:24:27 IST**:
-   - Operator deployed Block 188 (Unit M1) with Anchor = **22,660.0**, Buffer = **15.0 pts**, Lots = **4**.
-   - Live Nifty Spot was **22,666.90** (Above Anchor 22,660) $\implies$ Evaluated as **BULLISH**.
-   - At **09:24:30 IST**, Bullish leg was executed on Zerodha Kite:
-     - BUY 260 qty `22000 PE` @ ₹99.35 (Hedge)
-     - SELL 260 qty `22500 PE` @ ₹210.05 (Sold leg)
-   - Call wing (`23200 CE SELL` + `23700 CE HEDGE`) was placed into `PENDING`.
-3. **09:25 to 09:27 IST**:
-   - Spot Nifty broke down below 22,660 and breached the 15-pt buffer (`22,660 - 15 = 22,645`).
-   - At **09:27:46 IST**, 30-second cycle detected Spot at **₹22,643.25** $\implies$ Flipped regime to **BEARISH**.
-4. **09:27:48 to 09:27:50 IST**:
-   - `pnl_engine.py` evaluated the `PENDING` Call strike: LTP ₹155.50 $\le$ Anchor ₹163.20.
-   - Executed live on Zerodha Kite at **09:27:50 IST**:
-     - BUY 260 qty `23700 CE` @ ₹50.25 (Hedge)
-     - SELL 260 qty `23200 CE` @ ₹155.60 (Sold leg)
-   - Result: Both Put and Call legs became simultaneously `OPEN` in Unit M1.
-
-### 🔍 Root Causes of Operator's Concern ("Itna late kyun tha?"):
-1. **Block Deployment Time**: Unit M1 was deployed at **09:24:27 IST**, not at market open (09:15). Prior to 09:24:27, the engine was completely idle because no block was active.
-2. **Absence of 5-Minute Stay Confirmation Timer in Code**:
-   - Operator's Rule: Spot must stay below `Anchor - 15 pts` for **5 full minutes** before triggering the opposing side.
-   - Code Reality: No timer existed. The regime flipped instantly on a single 30-second tick when Spot crossed 22,645.
-3. **Internal Code Logic Contradiction**:
-   - `regime_engine.py:239` explicitly skipped CE deployment to avoid dual-sided strangles (`has_open_opposing` guard).
-   - However, 2 seconds later in the same cycle, `pnl_engine.py:857`'s generic pending-entry check executed the CE sell because its regime permission check did not enforce `has_open_opposing`.
+## 🏛️ 29-SEP-2026 M1 LEGACY `5-MIN STAY` MEMORY — RETIRED (SEE SECTION 30)
+> 🔄 *Old `5-minute` mid-session stay/entry rules for `M1–M3` were permanently retired on `21-Dec-2026` in favor of **Plan B: Pure 3-Pulse Only (`11:00`, `13:00`, `14:57 IST`)** — see Section 30.*
 
 ---
 
@@ -764,41 +734,8 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
 
 ---
 
-### 8. V6.2 True 5-Minute Stay Confirmation Timer, Single-Direction Sanctity Guard & Pure Even Strikes (29-SEP-2026)
-
-#### 1. Forensic Audit (29-Sep-2026 Morning Trade Analysis)
-- **What Happened**:
-  - M1 Block 188 was initiated at **09:24:27 IST** (Anchor: 22,660, Spot: 22,666.90 $\implies$ Bullish $\implies$ executed `22500 PE SELL` @ ₹210.05).
-  - Spot briefly fell below 22,645 (Anchor - 15pt buffer) at **09:27:46 IST**.
-  - In legacy code:
-    1. Regime flipped to `BEARISH` on a single 30s tick without waiting for a 5-minute sustained stay.
-    2. `regime_engine.py` refrained from deploying CE because PE was open, BUT `pnl_engine.py:857`'s generic `PENDING-ENTRY-CHECK` executed `23200 CE SELL` @ 09:27:50 IST, turning M1 into a dual strangle midday.
-    3. `22500 PE` was selected because `block_manager.py:2636` had `| (subset["strike"] % 500 == 0)` in `even_pool`, causing odd 500-multiples (`22500 // 100 = 225`) to leak into M-Unit selling.
-
-#### 2. Architecture Repairs Implemented (Lego System Protocol)
-
-- **Brick 1: True 5-Minute Stay Confirmation Timer (`regime_engine.py`)**:
-  - Added stay tracking in `evaluate_block_regime()` using `breakout_ts_bearish_{block_id}` and `breakout_ts_bullish_{block_id}` with `regime_stay_duration_sec = 300` (5 minutes).
-  - Spot breaching buffer stamps breakout start timestamp; regime only transitions to Bearish/Bullish if Spot sustains beyond buffer for $\ge 300$ seconds continuously.
-  - If Spot bounces back within the buffer before 300s elapses, the breakout timer immediately resets.
-
-- **Brick 2: Single-Direction Sanctity Guard (`pnl_engine.py`)**:
-  - Added check in `PENDING-ENTRY-CHECK` before placing any opposite short leg:
-    If an M-Unit already has an opposing short leg in `OPEN` status before 15:00 IST, entry of the second opposite short leg is strictly blocked.
-  - Midday churn is prevented. The existing leg stays protected by its autonomous 25% Stop-Loss sentinel.
-  - At 15:00 IST, `execute_3pm_master_anchor_decision()` evaluates the regime and cleanly squares off the wrong-side leg.
-
-- **Brick 3: Pure Even 100-Multiples Selection (`block_manager.py`)**:
-  - Removed `| (subset["strike"] % 500 == 0)` from `even_pool` in `block_manager.py`.
-  - M-Units now strictly select `(strike // 100) % 2 == 0` (e.g. 22400, 22600, 22800, 23000, 23200).
-  - Odd strikes (e.g. 22500, 22700, 23500) are reserved strictly for OS units.
-
-#### 3. Verification & Deployment Status
-- Local unit test suite [test_5min_stay_and_even_strikes.py](file:///c:/Users/pc/Desktop/BHARAT-SYSTEMS/ZERODHA%20OS/test_5min_stay_and_even_strikes.py): 3/3 tests PASSED (100%).
-- All 15 local tests across 4 test suites passed.
-- VPS upload verified and executed directly on VPS (`46.224.133.16`): ALL 3 TESTS PASSED.
-- Services `zerodha_engine.service` and `zerodha_dashboard.service` restarted and active.
-- Git repository synced with origin.
+### 8. V6.2 Legacy `5-Minute Stay Timer` for M-Units — RETIRED (`21-Dec-2026`, See Section 30)
+- *Pure Even `100`-Multiples (`(strike // 100) % 2 == 0`) remain active for `M1–M3`; mid-session `5-minute` M-Unit entry/stay triggers were retired and replaced by **Plan B Pure 3-Pulse (`11:00`, `13:00`, `14:57`)** in Section 30.*
 
 ---
 
@@ -1309,3 +1246,19 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
   - **`test_weekly_st_engine_v86.py`**: Added `test_14_monday_multi_week_cascade_to_week2` — **`14/14` tests PASSED (`1.943s`)**; `zerodha_engine` & `zerodha_dashboard` (`9007`) restarted (`active`, `HTTP 200`).
 - **Live Verification (`11:28:11 IST`)**:
   - `W1` auto-shifted from `2026-12-29` $\rightarrow$ **`2027-01-05`** (`Strict ST Moat`), deploying Position `#24` (`2 Lots = 130 Qty`): BUY `NIFTY2710526650CE` @ `₹21.65` $\rightarrow$ SELL `NIFTY2710526150CE` @ `₹90.22` (**Net Credit `+₹68.60`**).
+
+---
+
+## 🏛️ 30. 21-DEC-2026: M-UNIT (`M1–M3`) PLAN B — PURE `3-PULSE` ONLY (`11:00`, `13:00`, `14:57`, ZERO `5-MIN` ENTRY)
+
+- **Research Finding (`17-Sep` to `18-Dec-2026`, `64` Trading Days / `4,739` Kite `5m` Bars, `3 Lots`)**:
+  - Old Hybrid (`5-Min` Entry + `3-Pulse` Exit): **`-₹67,270`** (`42` trades, `31%` win, DD `-₹87,379` weekly) & **`-₹4,557`** (`19` trades, `26.3%` win monthly).
+  - **Plan B (`Pure 3-Pulse Only` — BOTH Entry & Exit ONLY at `11:00`, `13:00`, `14:57 IST`, ZERO `5-Min`):** **`+₹10,522`** (`25` trades, `40%` win, DD `-₹54,192` weekly) & **`+₹14,886`** (`12` trades, `33.3%` win monthly).
+- **Authoritative Live Rule (`M1`, `M2`, `M3` ONLY — `OS`, `W1`, `Intraday 09:30`, `Option Buying` Untouched)**:
+  1. **Zero Mid-Session `5-Min` Entries:** `regime_engine.py` (`evaluate_block_regime` when `force_eval=False`) and `pnl_engine.py` (`Auto-Re-Entry` & `Pending-Entry-Check`) strictly block automated `M1–M3` entries outside `M_PULSE_SCHEDULE` (`11:00–11:03`, `13:00–13:03`, `14:57–15:02` IST).
+  2. **Pulse Entry & Exit (`block_manager.execute_m_pulse_decision`):** At `11:00`, `13:00`, and `14:57`:
+     - `Spot >= Anchor + 15.0` (`BULLISH`): Cut opposing `CE` + hedge, and deploy `PE` spread if not open.
+     - `Spot <= Anchor - 15.0` (`BEARISH`): Cut opposing `PE` + hedge, and deploy `CE` spread if not open.
+     - Inside `Anchor ± 15.0` (`NEUTRAL`): **0 exits, 0 new entries** (preserve existing wings for theta decay).
+  3. **Manual Override Intact:** Explicit UI buttons (`force_eval=True`) still work immediately when operator commands.
+- **Verification**: `test_m_unit_plan_b_3pulse.py` — **`3/3` PASSED (`0.367s`)** on VPS; `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
