@@ -1284,3 +1284,15 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
   - **`PRE_ARM_PROFIT_PCT = 40.0` / `TURBO_WATCHDOG_SECONDS = 5`**: Normal cadence is **`30s`** (`:00`/`:30`); hitting `>= +40.0%` drops sleep to **`5 seconds`** until `+45%` triggers or drops below `+40%`.
 - **Dynamic Lots (`v6.4+`)**: `1–5` Lots (`MAX_ALLOWED_LOTS = 5`, `HARD_MAX_QTY = 325`), currently live at **`lots = 2` (`130 Qty`)**.
 - **Historical Notes Updated**: `Section 24` (`11-Dec-2026` live scale `1 -> 2 Lots` @ `₹135.30`, `4/4 tests PASSED`) & `Section 17` (`11-Nov-2026` `_leg_prefix` / `_opt_type` normalization fix) executed cleanly during earlier releases now consolidated under `NSL v6.6`.
+
+---
+
+## 🔒 28. 21-DEC-2026: M-UNIT (`M1–M3`) `15TH`-OF-MONTH NEXT-MONTH EXPIRY GUARD (PERMANENT FIX)
+
+- **Incident Root Cause (`16–21 Dec 2026`)**:
+  - `M1` had `m_locked_expiry_M1 = 2026-12-29` persisted since `30-Nov-2026`.
+  - `app.py` (`m_tab_exp_{pod}`), `db.get_m_unit_settings()`, and `block_manager.inspect_m_unit_candidates()` returned `cat_expiries["monthly"][0]` (Current Month) without checking the `15th`-of-month rule, causing a new `M1` deployment after the `15th` to enter December (`2026-12-29`) instead of January (`2027-01-25`).
+- **Permanent Fix Deployed (`db.py`, `block_manager.py`, `app.py` on VPS)**:
+  1. **Running Trade Untouched**: If an M-Unit (`M1/M2/M3`) already has an `ACTIVE` block, its running expiry is NEVER altered.
+  2. **`15th`-of-Month Filter (`db.filter_m_unit_monthly_expiries`)**: On **`day >= 15`**, Current Month's expiry is **excluded** from NEW/unlocked M-Unit dropdowns (`app.py`), `get_m_unit_settings()`, `inspect_m_unit_candidates()`, and `deploy_or_update_m_unit()` (`block_manager.py`) — Next Month (`T+1`) is enforced automatically (`[M-UNIT-15TH-RULE]`).
+  3. **DB & Verification**: Updated unlocked standby `M1` keys (`m_locked_expiry_M1`, `super_sukhoi_m1_expiry`) to `'2027-01-25'` (with `M1` still `STANDBY`, `0` trades placed). `py_compile` + `ASSERT_15TH_OK` passed; `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
