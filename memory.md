@@ -1296,3 +1296,16 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
   1. **Running Trade Untouched**: If an M-Unit (`M1/M2/M3`) already has an `ACTIVE` block, its running expiry is NEVER altered.
   2. **`15th`-of-Month Filter (`db.filter_m_unit_monthly_expiries`)**: On **`day >= 15`**, Current Month's expiry is **excluded** from NEW/unlocked M-Unit dropdowns (`app.py`), `get_m_unit_settings()`, `inspect_m_unit_candidates()`, and `deploy_or_update_m_unit()` (`block_manager.py`) — Next Month (`T+1`) is enforced automatically (`[M-UNIT-15TH-RULE]`).
   3. **DB & Verification**: Updated unlocked standby `M1` keys (`m_locked_expiry_M1`, `super_sukhoi_m1_expiry`) to `'2027-01-25'` (with `M1` still `STANDBY`, `0` trades placed). `py_compile` + `ASSERT_15TH_OK` passed; `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
+
+---
+
+## ⚡ 29. 21-DEC-2026: WEEKLY ST (`W1`) MULTI-WEEK CASCADE FIX (MONDAY NEXT-NEXT-WEEK FALLBACK)
+
+- **Incident Root Cause (`11:14 IST`, `21-Dec-2026`)**:
+  - At `11:14:05` Pulse 1, `W1` flipped `BULLISH -> BEARISH`, closing `NIFTY26DEC25400PE` (`-₹1,235`), then aborted new entry because `2026-12-29` had no safe `CE` (`>= 25831 CE`, `Delta <= 0.25`) with `Net Credit >= ₹60`.
+  - Why it did NOT shift to `2027-01-05`: on Monday (`is_monday = True`), `weekly_st_engine.py` set `primary_exp = next_exp` (`2026-12-29`) AND hardcoded `allow_fallback = False`, preventing any cascade to `expiries[2]` (`2027-01-05`) / `expiries[3]`.
+- **Permanent Fix Deployed (`weekly_st_engine.py` + `test_weekly_st_engine_v86.py` on VPS)**:
+  - Removed the Monday `allow_fallback = False` block in `AUTO` mode and replaced Step 2 with a **Multi-Week Cascade (`Week+1 -> Week+2 -> Week+3`)**, checking `Strict ST Moat` first on each next expiry before `Natural Theta`.
+  - **`test_weekly_st_engine_v86.py`**: Added `test_14_monday_multi_week_cascade_to_week2` — **`14/14` tests PASSED (`1.943s`)**; `zerodha_engine` & `zerodha_dashboard` (`9007`) restarted (`active`, `HTTP 200`).
+- **Live Verification (`11:28:11 IST`)**:
+  - `W1` auto-shifted from `2026-12-29` $\rightarrow$ **`2027-01-05`** (`Strict ST Moat`), deploying Position `#24` (`2 Lots = 130 Qty`): BUY `NIFTY2710526650CE` @ `₹21.65` $\rightarrow$ SELL `NIFTY2710526150CE` @ `₹90.22` (**Net Credit `+₹68.60`**).
