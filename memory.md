@@ -1262,3 +1262,18 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
      - Inside `Anchor ± 15.0` (`NEUTRAL`): **0 exits, 0 new entries** (preserve existing wings for theta decay).
   3. **Manual Override Intact:** Explicit UI buttons (`force_eval=True`) still work immediately when operator commands.
 - **Verification**: `test_m_unit_plan_b_3pulse.py` — **`3/3` PASSED (`0.367s`)** on VPS; `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
+
+---
+
+## 📊 31. 21-DEC-2026: MACD 1-HOUR `(9, 21, 7)` FAR-MONTH `x500` SPREAD ENGINE (`V9.5 SISTER EDITION`)
+
+- **Rulebook & Package**: [PRODUCT_DEV_AND_RULEBOOK_MACD_1H_SISTER_EDITION.md](PRODUCT_DEV_AND_RULEBOOK_MACD_1H_SISTER_EDITION.md) (`macd_far_engine.py`, `contract_guard.py`, `test_macd_far_engine_zerodha.py`).
+- **Core Rules (12 Laws)**:
+  - **1H Closed Candles Only (`60minute`)**, MACD `(9, 21, 7)`: `BULLISH` (`MACD > Signal`) $\rightarrow$ Put Spread; `BEARISH` (`MACD < Signal`) $\rightarrow$ Call Spread.
+  - **6 Hourly Pulses/Day**: `10:15`, `11:15`, `12:15`, `13:15`, `14:15`, `15:15 IST` (deduplicated 1/pulse).
+  - **Trigger Candle Close-Only Stop**: Exit only on 1H Close `< trigger_low` (Bullish) / `> trigger_high` (Bearish); auto re-enter on recovery close inside trigger range with new trigger candle. Positional `NRML` carry-forward.
+  - **Expiry & Strikes**: `T+2` base monthly + `15th`-of-month `+1` roll + Option B liquid fallback (NEVER `T+0`); `strike % 500 == 0` ONLY, `±500` hedge, `|Δ| >= 0.35` floor.
+  - **Safe Defaults**: `macd_far_active = OFF`, `lots = 1` (`65 Qty`), max `1` spread, bidirectional `contract_guard.py` zero-clash across `M1–M3`, `OS1–OS5`, `W1`, `Intraday 09:30`, and `Option Buying (9008)`.
+- **VPS Integration & Tests**:
+  - Added 9th Dashboard tab `"📊 MACD 1H Far-Month (NIFTY)"` (`app.py`), `main.py` wake-up + `E1-e` hourly watchdog, `kite_executor.py` `expiry=` alias, and reciprocal collision guards in `block_manager.py`, `os_engine.py`, `weekly_st_engine.py`, and `intraday_naked_engine.py`.
+  - **Tests**: `test_macd_far_engine_zerodha.py` **`15/15` PASSED** + `test_weekly_st_engine_v86.py` **`14/14` PASSED** + `test_m_unit_plan_b_3pulse.py` **`3/3` PASSED**; `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
