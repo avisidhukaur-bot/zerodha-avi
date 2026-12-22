@@ -408,6 +408,42 @@ class TestMACDFarEngineZerodha(unittest.TestCase):
             self.assertIsNotNone(res)
             self.assertEqual(res["trading_symbol"], "NIFTY_2027-02-23_25500_PE")
 
+    def test_16_wait_for_fresh_flip_skips_stale_and_deploys_on_flip(self):
+        mfe.set_setting("macd_far_active", "ON")
+        mfe.set_setting("wait_for_flip_from_regime", "BEARISH")
+
+        stale_macd = {
+            "status": "OK",
+            "spot": 25420.0, "macd": -64.8, "signal": -43.7, "hist": -21.1,
+            "regime": "BEARISH", "crossover_time": "2026-12-21 10:15",
+            "anchor_line": 25615.65,
+            "trigger_high": 25637.35, "trigger_low": 25551.10, "trigger_close": 25615.65,
+            "candle_time": "2026-12-22 10:15",
+        }
+        with patch("macd_far_engine.calculate_macd_hourly", return_value=stale_macd), \
+             patch("macd_far_engine.deploy_macd_spread") as mock_deploy:
+            res1 = mfe.evaluate_macd_far_pulse(force_pulse=True)
+            self.assertEqual(res1["status"], "COMPLETED")
+            self.assertEqual(res1["action"], "WAIT_FOR_FLIP_FROM_BEARISH")
+            mock_deploy.assert_not_called()
+            self.assertEqual(mfe.get_setting("wait_for_flip_from_regime"), "BEARISH")
+
+        flip_macd = {
+            "status": "OK",
+            "spot": 25650.0, "macd": 12.5, "signal": 4.2, "hist": 8.3,
+            "regime": "BULLISH", "crossover_time": "2026-12-22 12:15",
+            "anchor_line": 25640.0,
+            "trigger_high": 25660.0, "trigger_low": 25580.0, "trigger_close": 25640.0,
+            "candle_time": "2026-12-22 12:15",
+        }
+        with patch("macd_far_engine.calculate_macd_hourly", return_value=flip_macd), \
+             patch("macd_far_engine.deploy_macd_spread") as mock_deploy:
+            res2 = mfe.evaluate_macd_far_pulse(force_pulse=True)
+            self.assertEqual(res2["status"], "COMPLETED")
+            self.assertEqual(res2["action"], "DEPLOY_BULLISH")
+            mock_deploy.assert_called_once()
+            self.assertEqual(mfe.get_setting("wait_for_flip_from_regime"), "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

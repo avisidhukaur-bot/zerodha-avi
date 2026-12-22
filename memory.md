@@ -1277,3 +1277,7 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
 - **VPS Integration & Tests**:
   - Added 9th Dashboard tab `"📊 MACD 1H Far-Month (NIFTY)"` (`app.py`), `main.py` wake-up + `E1-e` hourly watchdog, `kite_executor.py` `expiry=` alias, and reciprocal collision guards in `block_manager.py`, `os_engine.py`, `weekly_st_engine.py`, and `intraday_naked_engine.py`.
   - **Tests**: `test_macd_far_engine_zerodha.py` **`15/15` PASSED** + `test_weekly_st_engine_v86.py` **`14/14` PASSED** + `test_m_unit_plan_b_3pulse.py` **`3/3` PASSED**; `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
+- **22-DEC-2026 (`Option A` — Wait-for-Next-Flip Guard)**:
+  - Added `wait_for_flip_from_regime` setting in `macd_far_engine.py` (`evaluate_macd_far_pulse` + `render_macd_far_cockpit`). When set (e.g. `BEARISH`), the engine stays **`macd_far_active = ON`** in **`CASH`**, skips entering the stale mid-move `BEARISH` trend (`WAIT_FOR_FLIP_FROM_BEARISH`), and **auto-clears + deploys** on the very first fresh MACD flip (`BEARISH -> BULLISH`).
+  - Live VPS armed with `macd_far_active = ON`, `wait_for_flip_from_regime = BEARISH`, `lots = 1` (`65 Qty`), `expiry_month_mode = T+2`.
+  - **Tests**: `test_macd_far_engine_zerodha.py` **`16/16` PASSED** + `test_weekly_st_engine_v86.py` **`14/14` PASSED** + `test_m_unit_plan_b_3pulse.py` **`3/3` PASSED**.

@@ -156,6 +156,7 @@ def init_macd_far_db():
         "slippage_buffer_pct": "3.0",
         "expiry_day15_roll": "ON",
         "expiry_month_mode": "T+2",
+        "wait_for_flip_from_regime": "",
     }
     for k, v in defaults.items():
         cur.execute("INSERT OR IGNORE INTO macd_far_settings (key, value) VALUES (?, ?)", (k, v))
@@ -1051,13 +1052,21 @@ def evaluate_macd_far_pulse(force_pulse: bool = False) -> Dict[str, Any]:
     remarks = f"1H Close: {spot:.2f} ({candle_time}) | MACD: {macd_data['macd']} | Sig: {macd_data['signal']} | Regime: {regime}"
 
     if active_pos is None:
-        if _right_side(regime, spot, trig_low, trig_high):
-            action_taken = f"DEPLOY_{regime}"
-            remarks += f" | Trigger candle {trig_time} High {trig_high:.2f} / Low {trig_low:.2f}. Deploying {regime} spread."
-            deploy_macd_spread(regime, trig_close, trigger_high=trig_high, trigger_low=trig_low, trigger_time=trig_time)
+        wait_from = get_setting("wait_for_flip_from_regime", "").strip().upper()
+        if wait_from and regime == wait_from:
+            action_taken = f"WAIT_FOR_FLIP_FROM_{wait_from}"
+            remarks += f" | Wait-for-Next-Flip ARMED (skipping stale {wait_from} trend). Staying in CASH until fresh MACD flip."
         else:
-            action_taken = "STANDBY_TRIGGER_BREACH"
-            remarks += f" | 1H close {spot:.2f} is outside trigger range (High {trig_high:.2f} / Low {trig_low:.2f}). Standing by in CASH."
+            if wait_from and regime != wait_from:
+                set_setting("wait_for_flip_from_regime", "")
+                remarks += f" | Fresh MACD flip detected ({wait_from} -> {regime}); Wait-for-Flip guard cleared."
+            if _right_side(regime, spot, trig_low, trig_high):
+                action_taken = f"DEPLOY_{regime}"
+                remarks += f" | Trigger candle {trig_time} High {trig_high:.2f} / Low {trig_low:.2f}. Deploying {regime} spread."
+                deploy_macd_spread(regime, trig_close, trigger_high=trig_high, trigger_low=trig_low, trigger_time=trig_time)
+            else:
+                action_taken = "STANDBY_TRIGGER_BREACH"
+                remarks += f" | 1H close {spot:.2f} is outside trigger range (High {trig_high:.2f} / Low {trig_low:.2f}). Standing by in CASH."
 
     elif active_pos["state"] == "ACTIVE":
         pos_regime = active_pos["regime"]
@@ -1249,6 +1258,13 @@ def render_macd_far_cockpit(portfolio: Dict[str, Any]):
 
     st.markdown("<br/>", unsafe_allow_html=True)
 
+    _wait_from = get_setting("wait_for_flip_from_regime", "").strip().upper()
+    if not active_pos and _wait_from:
+        st.info(
+            f"⏳ **Wait-for-Next-Flip Guard ARMED:** Skipping stale **{_wait_from}** trend (`{macd_data['crossover_time']}`). "
+            f"Engine is **{'ON' if engine_active else 'OFF'} in CASH** and will auto-deploy on the first fresh MACD flip."
+        )
+
     if active_pos:
         _ref_high, _ref_low = _trigger_levels(active_pos)
         _reg_now = active_pos["regime"]
@@ -1265,6 +1281,13 @@ def render_macd_far_cockpit(portfolio: Dict[str, Any]):
         )
 
     st.markdown("### 🛡️ Active Position & Execution Monitor")
+    _wait_from = get_setting("wait_for_flip_from_regime", "").strip().upper()
+    if not active_pos and _wait_from:
+        st.info(
+            f"⏳ **Wait-for-Next-Flip Guard ARMED:** Skipping stale **{_wait_from}** trend (`{macd_data['crossover_time']}`). "
+            f"Engine is **{'ON' if engine_active else 'OFF'} in CASH** and will auto-deploy on the first fresh MACD flip."
+        )
+
     if active_pos:
         pos_id = active_pos["id"]
         pos_state = active_pos["state"]
