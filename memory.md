@@ -1191,7 +1191,7 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
 8. **Law 8 (`Single-Side Exclusive 1x`)**: `single_side_only = ON`. Strictly ONE wing (`CE` or `PE`) open at a time; tie-breaker picks highest `(Anchor - LTP) / Anchor`.
 9. **Law 9 (`Same-Bar Flip`)**: After `SHORT` exits on bar `T` and BOTH DB + Kite confirm `0 Qty`, opposite wing may enter on bar `T`.
 10. **Law 10 (`Same-Expiry Monthly Hedge <= 1000`)**: `use_static_hedge = ON`, `hedge_dist = 1000` (`800–1000`). BUY Hedge FIRST → SELL Short SECOND; COVER Short FIRST → SELL Hedge SECOND.
-11. **Law 11 (`25% Single-Leg Target + 30% Emergency SL`)**: `target_basis = SINGLE_LEG`, `profit_target_pct = 25.0`, `emergency_sl_pct = 30.0`.
+11. **Law 11 (`15% Single-Leg Target + 30% Emergency SL` — Updated `24-Dec-2026`)**: `target_basis = SINGLE_LEG`, `profit_target_pct = 15.0` (upgraded from `25.0%` on Gurjeet Mamu's explicit approval after 37-day Kite 5-min audit showed `+60%` higher profit & `73%` vs `24%` target hits), `emergency_sl_pct = 30.0`.
 12. **Law 12 (`MIS` + Margin CB)**: Default `MIS` persisted per wing, Margin CB locks `FAILED_MARGIN` cleanly.
 
 ### 🛡️ 2. V9.2 Late-Start Shield (`15-Dec-2026`)
