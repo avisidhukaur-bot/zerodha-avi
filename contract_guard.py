@@ -128,6 +128,14 @@ def get_foreign_contracts_for_macd(db_path: str = "") -> Tuple[Set[ContractKey],
                     for r in rows:
                         _add(contracts, r["sell_strike"], r["sell_option_type"], r["expiry_date"])
                         _add(contracts, r["hedge_strike"], r["hedge_option_type"], r["expiry_date"])
+                if "st30_positions" in tbls:
+                    rows = conn.execute(
+                        "SELECT short_strike, short_opt_type, hedge_strike, hedge_opt_type, expiry "
+                        "FROM st30_positions WHERE UPPER(COALESCE(state,'')) = 'ACTIVE'"
+                    ).fetchall()
+                    for r in rows:
+                        _add(contracts, r["short_strike"], r["short_opt_type"], r["expiry"])
+                        _add(contracts, r["hedge_strike"], r["hedge_opt_type"], r["expiry"])
             finally:
                 conn.close()
     except Exception as e:
@@ -197,3 +205,40 @@ def find_overlap(contracts: Set[ContractKey], legs: List[Tuple[Any, Any, Any]]) 
         if k > 0 and o and e and key in contracts:
             hits.append(key)
     return hits
+
+
+def get_st30_open_contracts(db_path: str = "") -> Tuple[Set[ContractKey], List[str]]:
+    """Returns contracts held by ACTIVE SuperTrend 30-Min (Cheenna) positions."""
+    contracts: Set[ContractKey] = set()
+    errors: List[str] = []
+    path = db_path or os.path.join(BASE_DIR, "zerodha_trader.db")
+    if not os.path.exists(path):
+        return contracts, errors
+    try:
+        conn = sqlite3.connect(path, timeout=5)
+        try:
+            if "st30_positions" in _tables(conn):
+                rows = conn.execute(
+                    "SELECT short_strike, short_opt_type, hedge_strike, hedge_opt_type, expiry "
+                    "FROM st30_positions WHERE UPPER(COALESCE(state,'')) = 'ACTIVE'"
+                ).fetchall()
+                for r in rows:
+                    _add(contracts, r[0], r[1], r[4])
+                    _add(contracts, r[2], r[3], r[4])
+        finally:
+            conn.close()
+    except Exception as e:
+        errors.append(f"st30_db:{e}")
+    return contracts, errors
+
+
+def get_foreign_contracts_for_st30(db_path: str = "") -> Tuple[Set[ContractKey], List[str]]:
+    """Returns all contracts held by M1-M3, OS, W1, Intraday 09:30, Buying Desk, and MACD 1H."""
+    contracts, errors = get_foreign_contracts_for_macd(db_path=db_path)
+    # Remove any ST30 self-contracts if present, then union MACD 1H open contracts
+    st30_self, _ = get_st30_open_contracts(db_path=db_path)
+    contracts = contracts - st30_self
+    macd_c, macd_err = get_macd_open_contracts(db_path=db_path)
+    contracts |= macd_c
+    errors.extend(macd_err)
+    return contracts, errors

@@ -1281,3 +1281,18 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
   - Added `wait_for_flip_from_regime` setting in `macd_far_engine.py` (`evaluate_macd_far_pulse` + `render_macd_far_cockpit`). When set (e.g. `BEARISH`), the engine stays **`macd_far_active = ON`** in **`CASH`**, skips entering the stale mid-move `BEARISH` trend (`WAIT_FOR_FLIP_FROM_BEARISH`), and **auto-clears + deploys** on the very first fresh MACD flip (`BEARISH -> BULLISH`).
   - Live VPS armed with `macd_far_active = ON`, `wait_for_flip_from_regime = BEARISH`, `lots = 1` (`65 Qty`), `expiry_month_mode = T+2`.
   - **Tests**: `test_macd_far_engine_zerodha.py` **`16/16` PASSED** + `test_weekly_st_engine_v86.py` **`14/14` PASSED** + `test_m_unit_plan_b_3pulse.py` **`3/3` PASSED**.
+
+---
+
+## ⚡ 32. 24-DEC-2026: SUPERTREND 30 MINUTE (CHEENNA) MONTHLY OPTION SELLING ENGINE
+
+- **Rulebook & Files**: [PRODUCT_DEV_AND_RULEBOOK_SUPERTREND_30M_CHEENNA.md](PRODUCT_DEV_AND_RULEBOOK_SUPERTREND_30M_CHEENNA.md), `st30_cheenna_engine.py`, `test_st30_cheenna_engine.py`, `contract_guard.py`.
+- **Core Rules (10 Laws)**:
+  - **Dedicated Tab (`Port 9007`)**: `"⚡ SuperTrend 30 Minute (Cheenna)"` (`app.py`), isolated `st30_positions` / `st30_pulses` / `st30_settings` tables.
+  - **Indicator**: `SuperTrend(8, 3.2)` on **30-minute closed NIFTY Spot candles** (`09:45..15:15 IST`). `BULLISH` $\rightarrow$ Put Spread; `BEARISH` $\rightarrow$ Call Spread.
+  - **Strike & Delta**: `0.20 <= |Δ| <= 0.30` and `~2%` OTM (`100`-grid) + compulsory Hedge (`500`-pt).
+  - **Monthly Expiry & `15th` Rule**: `T+1` Monthly (`NRML`); on/after `15th`, existing running trades continue undisturbed (no force rollover), while **all NEW trades** roll to Next Month (`+1`).
+  - **`+25%` Short-Premium SL (Book & Stop)**: If short LTP $\ge$ `entry * 1.25`, immediately covers short FIRST $\rightarrow$ sells hedge SECOND and stops in `CASH` (`FLAT_SL_STOPPED`).
+  - **Post-SL Re-Entry**: Allowed ONLY on (1) `ST(8,3.2)` Signal Flip, OR (2) Same Entry Price recovery cut.
+  - **Zero-Clash & Safe Defaults**: Bidirectional `contract_guard.py` across `M1–M3`, `OS`, `W1`, `Intraday 09:30`, `MACD 1H`, and `Option Buying (9008)`; default `st30_active = OFF`, `lots = 1` (`65 Qty`).
+- **Verification**: `test_st30_cheenna_engine.py` **`7/7` PASSED** + `test_macd_far_engine_zerodha.py` **`16/16` PASSED** + `test_weekly_st_engine_v86.py` **`14/14` PASSED** + `test_m_unit_plan_b_3pulse.py` **`3/3` PASSED**.
