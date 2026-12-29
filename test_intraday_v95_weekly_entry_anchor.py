@@ -1,0 +1,108 @@
+"""
+test_intraday_v95_weekly_entry_anchor.py — Unit Tests for Intraday 09:30 V9.5 Upgrade
+"""
+import datetime
+import os
+import unittest
+from unittest.mock import patch
+
+import pytz
+
+os.environ["TESTING"] = "1"
+import intraday_naked_db as idb
+import intraday_naked_engine as ine
+
+IST = pytz.timezone("Asia/Kolkata")
+
+
+class TestIntradayV95WeeklyEntryAnchor(unittest.TestCase):
+    def setUp(self):
+        dbp = idb.get_db_path()
+        if os.path.exists(dbp):
+            try:
+                os.remove(dbp)
+            except OSError:
+                pass
+        idb.init_db()
+        for k, v in {
+            "profit_target_pct": "15.0",
+            "hedge_dist": "500",
+            "expiry_mode": "NEXT_WEEK_WEEKLY",
+            "entry_anchor_mode": "ON",
+            "allow_itm_otm_near_200": "ON",
+            "band_min": "130.0",
+            "band_max": "270.0",
+            "target_premium": "200.0",
+        }.items():
+            idb.set_setting(k, v)
+
+    def tearDown(self):
+        dbp = idb.get_db_path()
+        if os.path.exists(dbp):
+            try:
+                os.remove(dbp)
+            except OSError:
+                pass
+
+    def test_01_v95_defaults(self):
+        cfg = idb.get_all_settings()
+        self.assertEqual(cfg["profit_target_pct"], "15.0")
+        self.assertEqual(cfg["hedge_dist"], "500")
+        self.assertEqual(cfg["expiry_mode"], "NEXT_WEEK_WEEKLY")
+        self.assertEqual(cfg["entry_anchor_mode"], "ON")
+        self.assertEqual(cfg["allow_itm_otm_near_200"], "ON")
+
+    def test_02_next_week_weekly_expiry_picks_2nd_upcoming(self):
+        fake_rows = [
+            {"expiry": "2026-12-29", "strike": 25300, "option_type": "CE", "token": "1", "tradingsymbol": "A"},
+            {"expiry": "2027-01-05", "strike": 25300, "option_type": "CE", "token": "2", "tradingsymbol": "B"},
+            {"expiry": "2027-01-12", "strike": 25300, "option_type": "CE", "token": "3", "tradingsymbol": "C"},
+        ]
+        with patch.object(ine, "_load_nifty_option_rows", return_value=fake_rows):
+            exp = ine.get_target_monthly_expiry(datetime.date(2026, 12, 29))
+            self.assertEqual(exp, "2027-01-12")
+
+    def test_03_near_200_allows_itm_or_otm(self):
+        fake_rows = [
+            {"expiry": "2027-01-12", "strike": 25200, "option_type": "CE", "token": "T25200", "tradingsymbol": "NIFTY25200CE"},
+            {"expiry": "2027-01-12", "strike": 25400, "option_type": "CE", "token": "T25400", "tradingsymbol": "NIFTY25400CE"},
+            {"expiry": "2027-01-12", "strike": 25700, "option_type": "CE", "token": "T25700", "tradingsymbol": "NIFTY25700CE"},
+        ]
+        ltps = {"T25200": 202.0, "T25400": 110.0, "T25700": 35.0}
+        cand = ine._resolve_candidate_for_side(
+            "CE", "2027-01-12", 25350.0, fake_rows, ltps, set(), 130.0, 270.0, 80.0, True, 500, target_premium=200.0
+        )
+        self.assertIsNotNone(cand)
+        self.assertEqual(cand["strike"], 25200)  # ITM CE closest to Rs 200
+        self.assertEqual(cand["hedge_strike"], 25700)  # 500-pt hedge
+
+    def test_04_entry_anchor_exits_above_entry_price_not_0930(self):
+        now = datetime.datetime(2026, 12, 29, 9, 40, 15, tzinfo=IST)
+        idb.set_many_state({
+            "trade_date": "2026-12-29",
+            "last_reset_date": "2026-12-29",
+            "daily_armed": "ON",
+            "day_locked": "NO",
+            "target_expiry": "2027-01-12",
+            "ce_strike": "25400", "ce_token": "TC", "ce_sym": "NIFTY25400CE",
+            "ce_anchor_0930": "210.0", "ce_state": "SHORT", "ce_entry_price": "195.0", "ce_qty": "65",
+            "ce_hedge_open": "NO",
+            "pe_strike": "25200", "pe_token": "TP", "pe_sym": "NIFTY25200PE",
+            "pe_anchor_0930": "205.0", "pe_state": "FLAT", "pe_entry_price": "0.0", "pe_qty": "0",
+            "pe_hedge_open": "NO",
+            "last_eval_slot": "09:35",
+        })
+        idb.set_setting("use_static_hedge", "OFF")
+        # CE LTP = 200.0 (> EntryAnchor 195.0, even though < 09:30 Ref 210.0!) -> MUST EXIT!
+        with patch.object(ine.kite_executor, "ensure_logged_in", return_value=True), \
+             patch.object(ine, "get_batch_kite_ltps", return_value={"TC": 200.0, "TP": 215.0}), \
+             patch.object(ine, "_fetch_closed_5m_bar_close", return_value=0.0), \
+             patch.object(ine, "_execute_cover_buy", return_value=-325.0) as mock_cov, \
+             patch.object(ine.kite_executor, "get_nifty_spot", return_value=25350.0):
+            res = ine.evaluate_cycle(now_dt=now, force_cycle=True)
+            mock_cov.assert_called_once()
+            self.assertIn("EntryAnchor 195.00", mock_cov.call_args[0][4])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -37,11 +37,14 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "profit_target_pct": "15.0",
     "target_basis": "SINGLE_LEG",      # SINGLE_LEG (15% on actual sell entry price) or NET_DAY
     "emergency_sl_pct": "30.0",        # 30s/5m catastrophe SL; 0 disables
-    "use_static_hedge": "ON",          # ON (<=1000 pt same-expiry monthly margin hedge) or OFF
-    "hedge_dist": "1000",              # 800-1000 pts OTM (<=1000 preserves Port 9008 Buying coexistence)
-    "band_min": "150.0",
-    "band_max": "260.0",
-    "target_premium": "200.0",         # Variable near-target OTM strike price (default Rs 200; editable e.g. 150/200/250)
+    "use_static_hedge": "ON",          # ON (500 pt same-expiry weekly margin hedge) or OFF
+    "hedge_dist": "500",               # V9.5: 500 pts (HDFC V9.4 parity; Buying Desk Port 9008 safe)
+    "band_min": "130.0",
+    "band_max": "270.0",
+    "target_premium": "200.0",         # Near Rs 200 (ITM / ATM / OTM any allowed)
+    "expiry_mode": "NEXT_WEEK_WEEKLY", # V9.5: Next-Week Weekly (2nd upcoming expiry)
+    "entry_anchor_mode": "ON",         # V9.5: Actual trade entry price becomes active Exit/SL Anchor
+    "allow_itm_otm_near_200": "ON",    # V9.5: Allow ITM/ATM/OTM x00 strikes near Rs 200
     "midday_anchor_time": "11:30",     # Auto Mid-Day Snapshot capture time IST (or OFF for manual-only)
     "fallback_floor": "80.0",
     "product_mode": "MIS",             # MIS (broker-guaranteed intraday) or NRML
@@ -52,7 +55,7 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "hedge_close_mode": "CLOSE_WITH_SPREAD",  # CLOSE_WITH_SPREAD or HOLD_STATIC_ALL_DAY
     "single_side_only": "ON",          # ON: strictly 1 wing open at a time (1x fund cap)
     "auto_daily_mode": "OFF",          # OFF: manual daily arm; ON: auto-arms every morning
-    "late_start_cutoff": "09:40",      # V9.2 Grace window 09:30-09:40; >09:40 un-locked triggers LATE_START_HOLD
+    "late_start_cutoff": "14:50",      # V9.5: Late start works anytime (09:31, 10:00, 12:00...)
     "max_entry_decay_pct": "0.0",      # V9.2 Optional Anti-Chase Guard (0=OFF; e.g. 18.0 skips >=18% decayed option)
 }
 

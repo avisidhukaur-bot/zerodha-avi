@@ -171,9 +171,9 @@ def _load_nifty_option_rows() -> List[Dict[str, Any]]:
 
 def get_target_monthly_expiry(today_date: Optional[datetime.date] = None) -> str:
     """
-    15th-of-Month Monthly Expiry Rule:
-      - day <= 15: Current Month Monthly Expiry (T+0)
-      - day > 15 : Next Month Monthly Expiry (T+1)
+    V9.5 Expiry Selector:
+      - NEXT_WEEK_WEEKLY (default): 2nd upcoming NIFTY expiry (Next-Week Weekly, HDFC V9.4 parity).
+      - MONTHLY (legacy): <=15th current month, >15th next month.
     """
     if today_date is None:
         today_date = datetime.datetime.now(IST).date()
@@ -181,12 +181,21 @@ def get_target_monthly_expiry(today_date: Optional[datetime.date] = None) -> str
     today_ym = today_date.strftime("%Y-%m")
 
     rows = _load_nifty_option_rows()
-    expiries: Set[str] = {r["expiry"] for r in rows if r.get("expiry") and r["expiry"] >= today_str}
+    expiries = sorted({r["expiry"] for r in rows if r.get("expiry") and r["expiry"] >= today_str})
     if not expiries:
         return ""
 
+    exp_mode = str(idb.get_setting("expiry_mode", "NEXT_WEEK_WEEKLY") or "NEXT_WEEK_WEEKLY").upper()
+    if exp_mode == "NEXT_WEEK_WEEKLY":
+        future_exps = [e for e in expiries if e > today_str]
+        if len(future_exps) >= 2:
+            return future_exps[1]
+        if future_exps:
+            return future_exps[0]
+        return expiries[min(1, len(expiries) - 1)]
+
     month_groups: Dict[str, List[str]] = defaultdict(list)
-    for exp in sorted(expiries):
+    for exp in expiries:
         month_groups[exp[:7]].append(exp)
 
     monthly_list = sorted(exp_list[-1] for exp_list in month_groups.values() if exp_list)
@@ -387,6 +396,7 @@ def _resolve_candidate_for_side(
     norm_exp = _norm_exp(target_expiry)
     opt_u = opt_type.upper()
 
+    allow_itm_otm = str(idb.get_setting("allow_itm_otm_near_200", "ON") or "ON").upper() == "ON"
     side_rows: List[Tuple[int, Dict[str, Any]]] = []
     all_side_by_stk: Dict[int, Dict[str, Any]] = {}
     for r in rows:
@@ -396,10 +406,11 @@ def _resolve_candidate_for_side(
                 continue
             all_side_by_stk[stk] = r
             if spot > 0:
-                if opt_u == "CE" and stk < spot:
-                    continue
-                if opt_u == "PE" and stk > spot:
-                    continue
+                if not allow_itm_otm:
+                    if opt_u == "CE" and stk < spot:
+                        continue
+                    if opt_u == "PE" and stk > spot:
+                        continue
                 if abs(stk - spot) > 2500:
                     continue
             side_rows.append((stk, r))
@@ -697,12 +708,12 @@ def preview_clean_candidates(now_dt: Optional[datetime.datetime] = None, use_liv
             snap_price_map.update(backfill_0930_corridor_snapshots(now, spot, norm_exp, rows))
 
     cfg_map = idb.get_all_settings()
-    band_min = float(cfg_map.get("band_min", "150.0") or 150.0)
-    band_max = float(cfg_map.get("band_max", "260.0") or 260.0)
+    band_min = float(cfg_map.get("band_min", "130.0") or 130.0)
+    band_max = float(cfg_map.get("band_max", "270.0") or 270.0)
     target_premium = float(cfg_map.get("target_premium", "200.0") or 200.0)
     fallback_floor = float(cfg_map.get("fallback_floor", "80.0") or 80.0)
     use_static_hedge = cfg_map.get("use_static_hedge", "ON") == "ON"
-    hedge_dist = int(float(cfg_map.get("hedge_dist", "1000") or 1000))
+    hedge_dist = int(float(cfg_map.get("hedge_dist", "500") or 500))
 
     blacklist, notes = build_collision_blacklist(norm_exp)
     ce_cand = _resolve_candidate_for_side(
@@ -1939,7 +1950,7 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
     cfg_map = idb.get_all_settings()
 
     if cfg_map.get("use_static_hedge", "ON") == "ON":
-        h_dist = int(float(cfg_map.get("hedge_dist", "1000") or 1000))
+        h_dist = int(float(cfg_map.get("hedge_dist", "500") or 500))
         bl_set = None
         for pfx, opt_u, s_stk in (("ce", "CE", ce_stk), ("pe", "PE", pe_stk)):
             if s_stk > 0 and int(float(state.get(f"{pfx}_hedge_strike", "0") or 0)) <= 0:
@@ -1981,20 +1992,23 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
     pe_h_ltp = float(ltps.get(state.get("pe_hedge_token", ""), 0.0)) if state.get("pe_hedge_open") == "YES" else 0.0
     idb.set_state("live_feed_source", "KITE_LIVE" if (ce_ltp > 0 or pe_ltp > 0) else "UNAVAILABLE")
 
-    # 3. Emergency Catastrophe Stop-Loss
+    # 3. Emergency Catastrophe Stop-Loss (V9.5: against Entry Anchor when entry_anchor_mode=ON)
     em_sl_pct = float(cfg_map.get("emergency_sl_pct", "30.0") or 0.0)
+    use_entry_anchor = str(cfg_map.get("entry_anchor_mode", "ON") or "ON").upper() == "ON"
     if em_sl_pct > 0:
         for prefix, opt_ltp in (("ce", ce_ltp), ("pe", pe_ltp)):
             state = idb.get_all_state()
             if state.get(f"{prefix}_state") == "SHORT" and opt_ltp > 0:
-                anc = float(state.get(f"{prefix}_anchor_0930", "0.0") or 0.0)
-                if anc > 0 and opt_ltp >= anc * (1.0 + em_sl_pct / 100.0):
+                ent_px = float(state.get(f"{prefix}_entry_price", "0.0") or 0.0)
+                anc_ref = float(state.get(f"{prefix}_anchor_0930", "0.0") or 0.0)
+                sl_base = ent_px if (use_entry_anchor and ent_px > 0) else anc_ref
+                if sl_base > 0 and opt_ltp >= sl_base * (1.0 + em_sl_pct / 100.0):
                     _execute_cover_buy(
                         prefix,
                         state,
                         opt_ltp,
                         "EMERGENCY_SL_EXIT",
-                        f"Emergency SL (+{em_sl_pct:.0f}% vs ₹{anc:.2f})",
+                        f"Emergency SL (+{em_sl_pct:.0f}% vs ₹{sl_base:.2f})",
                         now,
                         set_cooldown_slot=slot_hm,
                     )
@@ -2066,10 +2080,13 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
             if state.get("day_locked") == "YES":
                 break
             anc = float(state.get(f"{prefix}_anchor_0930", "0.0") or 0.0)
+            ent_px = float(state.get(f"{prefix}_entry_price", "0.0") or 0.0)
+            exit_anc = ent_px if (use_entry_anchor and ent_px > 0) else anc
+            exit_lbl = "EntryAnchor" if (use_entry_anchor and ent_px > 0) else "Anchor"
             cur_state = state.get(f"{prefix}_state", "FLAT")
-            if cur_state == "SHORT" and opt_sig > 0 and anc > 0 and opt_sig > (anc + exit_buf):
+            if cur_state == "SHORT" and opt_sig > 0 and exit_anc > 0 and opt_sig > (exit_anc + exit_buf):
                 pnl = _execute_cover_buy(
-                    prefix, state, opt_ltp, "ANCHOR_EXIT", f"{sig_tag} {opt_sig:.2f} > Anchor {anc:.2f}", now,
+                    prefix, state, opt_ltp, "ANCHOR_EXIT", f"{sig_tag} {opt_sig:.2f} > {exit_lbl} {exit_anc:.2f}", now,
                     close_hedge=hedge_close_with_spread,
                 )
                 actions.append(f"COVER {opt_label} (₹{pnl:+,.0f})")

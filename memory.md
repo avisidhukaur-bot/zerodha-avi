@@ -1296,3 +1296,15 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
   - **Post-SL Re-Entry**: Allowed ONLY on (1) `ST(8,3.2)` Signal Flip, OR (2) Same Entry Price recovery cut.
   - **Zero-Clash & Safe Defaults**: Bidirectional `contract_guard.py` across `M1–M3`, `OS`, `W1`, `Intraday 09:30`, `MACD 1H`, and `Option Buying (9008)`; default `st30_active = OFF`, `lots = 1` (`65 Qty`).
 - **Verification**: `test_st30_cheenna_engine.py` **`7/7` PASSED** + `test_macd_far_engine_zerodha.py` **`16/16` PASSED** + `test_weekly_st_engine_v86.py` **`14/14` PASSED** + `test_m_unit_plan_b_3pulse.py` **`3/3` PASSED**.
+
+---
+
+## ⚡ 33. 29-DEC-2026: INTRADAY `09:30` ENGINE `V9.5` UPGRADE (NEXT-WEEK WEEKLY + ENTRY-PRICE ANCHOR)
+
+- **Blueprint & Files**: [PRODUCT_DEV_AND_BLUEPRINT_INTRADAY_V9_5_WEEKLY_SHARP0930.md](PRODUCT_DEV_AND_BLUEPRINT_INTRADAY_V9_5_WEEKLY_SHARP0930.md), `intraday_naked_db.py`, `intraday_naked_engine.py`, `test_intraday_v95_weekly_entry_anchor.py`.
+- **Core Changes (`V9.5` — Gurjeet Mamu Approved)**:
+  1. **Start & Entry Comparison**: Starts at `09:35 AM` (`5-min` loop `09:35–14:50`). `FLAT` entries always compare `5m Close < 09:30 Ref Price` (`1x` Single-Side Cap). Late starts (`09:31, 10:00, 12:00...`) work anytime (`late_start_cutoff = 14:50`).
+  2. **Dynamic Entry-Price Anchor (`entry_anchor_mode = ON`)**: Exact trade fill price (`entry_price`) becomes the active Exit & `+30%` Emergency SL Anchor (`5m Close > entry_price` $\rightarrow$ immediate Cover Short FIRST, Sell Hedge SECOND).
+  3. **Always `15.0%` Profit Target**: `profit_target_pct = 15.0` (`SINGLE_LEG` on actual sell entry price) $\rightarrow$ Book & STOP for day.
+  4. **Next-Week Weekly + `500`-pt Hedge + Near-`₹200` (ITM/ATM/OTM Any)**: `expiry_mode = NEXT_WEEK_WEEKLY` (`2nd` upcoming expiry), `hedge_dist = 500`, `allow_itm_otm_near_200 = ON` (`band_min = 130.0`, `band_max = 270.0`, `target_premium = 200.0`, `fallback_floor = 80.0`).
+- **Verification**: **`44/44` unit tests PASSED** (`4/4` `test_intraday_v95_weekly_entry_anchor.py` + `7/7` ST30 + `16/16` MACD + `14/14` W1 + `3/3` Plan B); VPS `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
