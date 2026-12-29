@@ -1308,3 +1308,11 @@ $$\text{SL Trigger Price} = \text{Actual Broker Fill Price} \times 1.25 \quad (+
   3. **Always `15.0%` Profit Target**: `profit_target_pct = 15.0` (`SINGLE_LEG` on actual sell entry price) $\rightarrow$ Book & STOP for day.
   4. **Next-Week Weekly + `500`-pt Hedge + Near-`₹200` (ITM/ATM/OTM Any)**: `expiry_mode = NEXT_WEEK_WEEKLY` (`2nd` upcoming expiry), `hedge_dist = 500`, `allow_itm_otm_near_200 = ON` (`band_min = 130.0`, `band_max = 270.0`, `target_premium = 200.0`, `fallback_floor = 80.0`).
 - **Verification**: **`44/44` unit tests PASSED** (`4/4` `test_intraday_v95_weekly_entry_anchor.py` + `7/7` ST30 + `16/16` MACD + `14/14` W1 + `3/3` Plan B); VPS `zerodha_engine` & `zerodha_dashboard` (`Port 9007`) restarted (`active`, `HTTP 200`).
+
+---
+
+## 🎯 34. 29-DEC-2026: SUPER SUKHOI `M1 -> M2` TRIGGER GAP UPDATED TO `±400` POINTS (`~1.56%`)
+
+- **Updated `super_sukhoi_engine.py` (`compute_triggers`)**: Changed Tier 1 `M2` trigger from `±2.00%` (`±511.6` pts) to fixed **`±400.0` points** from `M1` Anchor (`m2_up = M1 + 400.0`, `m2_down = M1 - 400.0`).
+- **Percentage Equivalent**: On `M1 = 25,580.00`, `±400` pts = **`±1.56%`** (`M2 UP: 25,980.00`, `M2 DOWN: 25,180.00`).
+- **Verification**: `test_m_unit_plan_b_3pulse.py` **`3/3` PASSED** (`0.406s`), `zerodha_engine` & `zerodha_dashboard` restarted (`active`, `HTTP 200`).

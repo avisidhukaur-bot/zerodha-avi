@@ -64,8 +64,9 @@ def compute_triggers(seed_anchor: float, m2_anchor: float = 0.0) -> Dict[str, fl
             "m2_anchor": 0.0
         }
 
-    m2_up = round(a * 1.020, 2)
-    m2_down = round(a * 0.980, 2)
+    # Updated 29-Dec-2026: M1 -> M2 fixed ±400-point gap (~1.56% at 25,580)
+    m2_up = round(a + 400.0, 2)
+    m2_down = round(a - 400.0, 2)
 
     if m2_a > 0:
         m3_up = round(m2_a * 1.020, 2)
