@@ -102,6 +102,7 @@ class TestIntradayV95WeeklyEntryAnchor(unittest.TestCase):
             res = ine.evaluate_cycle(now_dt=now, force_cycle=True)
             mock_cov.assert_called_once()
             self.assertIn("EntryAnchor 195.00", mock_cov.call_args[0][4])
+            self.assertEqual(mock_cov.call_args[1].get("set_cooldown_slot"), "09:40")
 
 
 if __name__ == "__main__":

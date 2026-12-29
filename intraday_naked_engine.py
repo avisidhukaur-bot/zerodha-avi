@@ -2087,6 +2087,7 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
             if cur_state == "SHORT" and opt_sig > 0 and exit_anc > 0 and opt_sig > (exit_anc + exit_buf):
                 pnl = _execute_cover_buy(
                     prefix, state, opt_ltp, "ANCHOR_EXIT", f"{sig_tag} {opt_sig:.2f} > {exit_lbl} {exit_anc:.2f}", now,
+                    set_cooldown_slot=slot_hm,
                     close_hedge=hedge_close_with_spread,
                 )
                 actions.append(f"COVER {opt_label} (₹{pnl:+,.0f})")
