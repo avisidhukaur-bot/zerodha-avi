@@ -438,6 +438,7 @@ def evaluate_super_sukhoi_cycle(force_eval: bool = False) -> Dict[str, Any]:
     if not b_m1 or len(m1_open_strikes) == 0:
         auto_disarm_super_sukhoi("M1 Unit is closed, missing, or has 0 open strikes on broker.")
         return {"ok": False, "status": "M1_INACTIVE_DISARMED", "message": "Super Sukhoi auto-disarmed because M1 is not active."}
+    m1_still_active = True
 
     m1_anchor = float(b_m1.get("master_anchor_price", 0.0) or 0.0)
     if m1_anchor <= 0:
