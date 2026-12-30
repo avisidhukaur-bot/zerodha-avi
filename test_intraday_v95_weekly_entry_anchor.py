@@ -104,6 +104,53 @@ class TestIntradayV95WeeklyEntryAnchor(unittest.TestCase):
             self.assertIn("EntryAnchor 195.00", mock_cov.call_args[0][4])
             self.assertEqual(mock_cov.call_args[1].get("set_cooldown_slot"), "09:40")
 
+    def test_05_v96_first_sell_day_anchor_blocks_deadzone_reentry(self):
+        now = datetime.datetime(2026, 12, 30, 10, 0, 15, tzinfo=IST)
+        idb.set_many_state({
+            "trade_date": "2026-12-30", "last_reset_date": "2026-12-30",
+            "daily_armed": "ON", "day_locked": "NO", "target_expiry": "2027-01-12",
+            "ce_strike": "25600", "ce_token": "TC", "ce_sym": "NIFTY25600CE",
+            "ce_anchor_0930": "188.9", "ce_first_sell_anchor": "0.0", "ce_state": "FLAT",
+            "pe_strike": "25500", "pe_token": "TP", "pe_sym": "NIFTY25500PE",
+            "pe_anchor_0930": "196.4", "pe_first_sell_anchor": "180.30", "pe_state": "FLAT",
+            "last_eval_slot": "09:55",
+        })
+        idb.set_setting("use_static_hedge", "OFF")
+        # PE LTP 191.30 < 09:30 Ref 196.40, BUT > locked FirstSellAnchor 180.30 -> MUST STAY FLAT!
+        with patch.object(ine.kite_executor, "ensure_logged_in", return_value=True), \
+             patch.object(ine, "get_batch_kite_ltps", return_value={"TC": 195.0, "TP": 191.30}), \
+             patch.object(ine, "_fetch_closed_5m_bar_close", return_value=0.0), \
+             patch.object(ine, "_execute_short_sell") as mock_sell, \
+             patch.object(ine.kite_executor, "get_nifty_spot", return_value=25400.0):
+            ine.evaluate_cycle(now_dt=now, force_cycle=True)
+            mock_sell.assert_not_called()
+
+    def test_06_v96_first_sell_anchor_never_overwritten_on_reentry(self):
+        now = datetime.datetime(2026, 12, 30, 9, 35, 15, tzinfo=IST)
+        idb.set_many_state({
+            "trade_date": "2026-12-30", "last_reset_date": "2026-12-30",
+            "daily_armed": "ON", "day_locked": "NO", "target_expiry": "2027-01-12",
+            "ce_strike": "25600", "ce_token": "TC", "ce_sym": "NIFTY25600CE", "ce_state": "FLAT",
+            "pe_strike": "25500", "pe_token": "TP", "pe_sym": "NIFTY25500PE",
+            "pe_anchor_0930": "196.4", "pe_first_sell_anchor": "0.0", "pe_state": "FLAT",
+        })
+        idb.set_setting("use_static_hedge", "OFF")
+        with patch.object(ine.kite_executor, "ensure_logged_in", return_value=True), \
+             patch.object(ine, "_is_broker_wing_flat", return_value=(True, "OK")), \
+             patch.object(ine.kite_executor, "execute_sell_and_confirm", return_value=("ORD1", True)), \
+             patch.object(ine.kite_executor, "get_order_fill_price", side_effect=[180.30, 175.00]):
+            self.assertTrue(ine._execute_short_sell("pe", idb.get_all_state(), 65, 180.30, "First sell", now))
+            self.assertEqual(idb.get_state("pe_first_sell_anchor"), "180.3")
+            idb.set_state("pe_state", "FLAT")
+            self.assertTrue(ine._execute_short_sell("pe", idb.get_all_state(), 65, 175.00, "Re-entry", now))
+            self.assertEqual(idb.get_state("pe_entry_price"), "175.0")
+            self.assertEqual(idb.get_state("pe_first_sell_anchor"), "180.3")
+
+    def test_07_v96_fallback_floor_zero(self):
+        cfg = idb.get_all_settings()
+        self.assertEqual(cfg["fallback_floor"], "0.0")
+        self.assertEqual(cfg["first_sell_anchor_mode"], "ON")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

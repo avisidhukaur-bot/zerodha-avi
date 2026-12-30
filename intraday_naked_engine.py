@@ -1623,14 +1623,18 @@ def _execute_short_sell(prefix: str, state: dict, qty: int, ltp_fallback: float,
     if fill <= 0:
         fill = ltp_fallback
     trades_cnt = int(float(state.get(f"{prefix}_trades_today", "0") or 0)) + 1
-    idb.set_many_state({
+    existing_first_anc = float(idb.get_state(f"{prefix}_first_sell_anchor", state.get(f"{prefix}_first_sell_anchor", "0.0")) or 0.0)
+    sell_updates = {
         f"{prefix}_state": "SHORT",
         f"{prefix}_entry_price": str(round(fill, 2)),
         f"{prefix}_qty": str(qty),
         f"{prefix}_trades_today": str(trades_cnt),
         f"{prefix}_product": prod,
         "last_action": f"SELL {sym} @ ₹{fill:.2f} ({reason})",
-    })
+    }
+    if existing_first_anc <= 0.0:
+        sell_updates[f"{prefix}_first_sell_anchor"] = str(round(fill, 2))
+    idb.set_many_state(sell_updates)
     idb.log_trade(opt, sym, tok, stk, opt, exp, "SELL", fill, qty, str(oid or ""), 0.0, f"{reason} ({prod})", now_dt)
     tg.send(f"📉 <b>ZERODHA INTRADAY 09:30 SELL ({opt} | {prod})</b>\nContract: <code>{sym}</code>\nQty: {qty} @ ₹{fill:.2f}\nReason: {_html.escape(reason)}")
     return True
@@ -1992,16 +1996,25 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
     pe_h_ltp = float(ltps.get(state.get("pe_hedge_token", ""), 0.0)) if state.get("pe_hedge_open") == "YES" else 0.0
     idb.set_state("live_feed_source", "KITE_LIVE" if (ce_ltp > 0 or pe_ltp > 0) else "UNAVAILABLE")
 
-    # 3. Emergency Catastrophe Stop-Loss (V9.5: against Entry Anchor when entry_anchor_mode=ON)
+    # 3. Emergency Catastrophe Stop-Loss (V9.6: FirstSellAnchor > EntryAnchor > 09:30 Ref)
     em_sl_pct = float(cfg_map.get("emergency_sl_pct", "30.0") or 0.0)
     use_entry_anchor = str(cfg_map.get("entry_anchor_mode", "ON") or "ON").upper() == "ON"
+    use_first_sell_anchor = str(cfg_map.get("first_sell_anchor_mode", "ON") or "ON").upper() == "ON"
+
+    def _active_wing_anchor(st: dict, pfx: str) -> Tuple[float, str]:
+        first_anc = float(st.get(f"{pfx}_first_sell_anchor", "0.0") or 0.0)
+        if use_first_sell_anchor and first_anc > 0.0:
+            return first_anc, "FirstSellAnchor"
+        ent_px_val = float(st.get(f"{pfx}_entry_price", "0.0") or 0.0)
+        if use_entry_anchor and st.get(f"{pfx}_state") == "SHORT" and ent_px_val > 0.0:
+            return ent_px_val, "EntryAnchor"
+        return float(st.get(f"{pfx}_anchor_0930", "0.0") or 0.0), "Anchor"
+
     if em_sl_pct > 0:
         for prefix, opt_ltp in (("ce", ce_ltp), ("pe", pe_ltp)):
             state = idb.get_all_state()
             if state.get(f"{prefix}_state") == "SHORT" and opt_ltp > 0:
-                ent_px = float(state.get(f"{prefix}_entry_price", "0.0") or 0.0)
-                anc_ref = float(state.get(f"{prefix}_anchor_0930", "0.0") or 0.0)
-                sl_base = ent_px if (use_entry_anchor and ent_px > 0) else anc_ref
+                sl_base, _ = _active_wing_anchor(state, prefix)
                 if sl_base > 0 and opt_ltp >= sl_base * (1.0 + em_sl_pct / 100.0):
                     _execute_cover_buy(
                         prefix,
@@ -2079,10 +2092,7 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
             state = idb.get_all_state()
             if state.get("day_locked") == "YES":
                 break
-            anc = float(state.get(f"{prefix}_anchor_0930", "0.0") or 0.0)
-            ent_px = float(state.get(f"{prefix}_entry_price", "0.0") or 0.0)
-            exit_anc = ent_px if (use_entry_anchor and ent_px > 0) else anc
-            exit_lbl = "EntryAnchor" if (use_entry_anchor and ent_px > 0) else "Anchor"
+            exit_anc, exit_lbl = _active_wing_anchor(state, prefix)
             cur_state = state.get(f"{prefix}_state", "FLAT")
             if cur_state == "SHORT" and opt_sig > 0 and exit_anc > 0 and opt_sig > (exit_anc + exit_buf):
                 pnl = _execute_cover_buy(
@@ -2107,13 +2117,13 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
                 other_lbl = "PE" if ce_active else "CE"
                 other_pfx = "pe" if ce_active else "ce"
                 other_sig = pe_sig if ce_active else ce_sig
-                other_anc = float(state.get(f"{other_pfx}_anchor_0930", "0.0") or 0.0)
+                other_anc, _ = _active_wing_anchor(state, other_pfx)
                 if other_sig > 0 and other_anc > 0 and other_sig < (other_anc - entry_buf):
                     actions.append(f"{other_lbl} locked (1x {active_lbl} active)")
             else:
                 eligible = []
                 for prefix, opt_label, opt_sig, opt_ltp, sig_tag in (("ce", "CE", ce_sig, ce_ltp, ce_tag), ("pe", "PE", pe_sig, pe_ltp, pe_tag)):
-                    anc = float(state.get(f"{prefix}_anchor_0930", "0.0") or 0.0)
+                    anc, anc_lbl = _active_wing_anchor(state, prefix)
                     cooldown_slot = state.get(f"{prefix}_cooldown_slot", "")
                     if opt_sig > 0 and anc > 0 and cooldown_slot != slot_hm and opt_sig < (anc - entry_buf):
                         decay_pct = (anc - opt_sig) / anc
@@ -2121,11 +2131,11 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
                         if max_decay_pct > 0.0 and decay_pct_val >= max_decay_pct:
                             actions.append(f"{opt_label} anti-chase skip ({decay_pct_val:.1f}% >= {max_decay_pct:.0f}%)")
                         else:
-                            eligible.append((decay_pct, prefix, opt_label, opt_sig, opt_ltp, anc, sig_tag))
+                            eligible.append((decay_pct, prefix, opt_label, opt_sig, opt_ltp, anc, sig_tag, anc_lbl))
                 if eligible:
                     eligible.sort(key=lambda x: x[0], reverse=True)
-                    _, best_pfx, best_lbl, best_sig, best_ltp, best_anc, best_tag = eligible[0]
-                    if _execute_short_sell(best_pfx, state, qty, best_ltp, f"{best_tag} {best_sig:.2f} < Anchor {best_anc:.2f}", now):
+                    _, best_pfx, best_lbl, best_sig, best_ltp, best_anc, best_tag, best_anc_lbl = eligible[0]
+                    if _execute_short_sell(best_pfx, state, qty, best_ltp, f"{best_tag} {best_sig:.2f} < {best_anc_lbl} {best_anc:.2f}", now):
                         actions.append(f"SELL {best_lbl}")
                     if len(eligible) > 1:
                         actions.append(f"{eligible[1][2]} skipped (1x Single-Side)")
@@ -2134,7 +2144,7 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
             state = idb.get_all_state()
             if state.get("day_locked") == "YES":
                 break
-            anc = float(state.get(f"{prefix}_anchor_0930", "0.0") or 0.0)
+            anc, anc_lbl = _active_wing_anchor(state, prefix)
             cur_state = state.get(f"{prefix}_state", "FLAT")
             cooldown_slot = state.get(f"{prefix}_cooldown_slot", "")
 
@@ -2146,12 +2156,12 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
                         decay_pct_val = ((anc - opt_sig) / anc) * 100.0
                         if max_decay_pct > 0.0 and decay_pct_val >= max_decay_pct:
                             actions.append(f"{opt_label} anti-chase dual skip ({decay_pct_val:.1f}% >= {max_decay_pct:.0f}%)")
-                        elif _execute_short_sell(prefix, state, qty, opt_ltp, f"{sig_tag} {opt_sig:.2f} < Anchor {anc:.2f}", now):
+                        elif _execute_short_sell(prefix, state, qty, opt_ltp, f"{sig_tag} {opt_sig:.2f} < {anc_lbl} {anc:.2f}", now):
                             actions.append(f"SELL {opt_label}")
                 elif cur_state == "SHORT":
                     if opt_sig > (anc + exit_buf):
                         pnl = _execute_cover_buy(
-                            prefix, state, opt_ltp, "ANCHOR_EXIT", f"{sig_tag} {opt_sig:.2f} > Anchor {anc:.2f}", now,
+                            prefix, state, opt_ltp, "ANCHOR_EXIT", f"{sig_tag} {opt_sig:.2f} > {anc_lbl} {anc:.2f}", now,
                             close_hedge=hedge_close_with_spread,
                         )
                         actions.append(f"COVER {opt_label} (₹{pnl:+,.0f})")

@@ -44,9 +44,10 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "target_premium": "200.0",         # Near Rs 200 (ITM / ATM / OTM any allowed)
     "expiry_mode": "NEXT_WEEK_WEEKLY", # V9.5: Next-Week Weekly (2nd upcoming expiry)
     "entry_anchor_mode": "ON",         # V9.5: Actual trade entry price becomes active Exit/SL Anchor
+    "first_sell_anchor_mode": "ON",    # V9.6: First-sell fill locks whole-day Anchor for BOTH Exit & Re-entry
     "allow_itm_otm_near_200": "ON",    # V9.5: Allow ITM/ATM/OTM x00 strikes near Rs 200
     "midday_anchor_time": "11:30",     # Auto Mid-Day Snapshot capture time IST (or OFF for manual-only)
-    "fallback_floor": "80.0",
+    "fallback_floor": "0.0",           # V9.6: Pure Near Rs 200 with zero floor
     "product_mode": "MIS",             # MIS (broker-guaranteed intraday) or NRML
     "entry_buffer": "0.0",
     "exit_buffer": "0.0",
@@ -71,6 +72,7 @@ DEFAULT_SESSION: Dict[str, str] = {
     "ce_token": "",
     "ce_sym": "",
     "ce_anchor_0930": "0.0",
+    "ce_first_sell_anchor": "0.0",
     "ce_state": "FLAT",
     "ce_entry_price": "0.0",
     "ce_qty": "0",
@@ -87,6 +89,7 @@ DEFAULT_SESSION: Dict[str, str] = {
     "pe_token": "",
     "pe_sym": "",
     "pe_anchor_0930": "0.0",
+    "pe_first_sell_anchor": "0.0",
     "pe_state": "FLAT",
     "pe_entry_price": "0.0",
     "pe_qty": "0",
@@ -240,6 +243,12 @@ def init_db() -> None:
     if not mig4_row:
         conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('target_basis', 'SINGLE_LEG') ON CONFLICT(key) DO UPDATE SET value='SINGLE_LEG'")
         conn.execute("INSERT OR IGNORE INTO intraday_settings (key, value) VALUES ('v9_1_single_leg_migrated', '1')")
+    # One-time migration to v9.6 FIRST_SELL_DAY_ANCHOR + Pure Near Rs 200 (fallback_floor=0.0)
+    mig5_row = conn.execute("SELECT value FROM intraday_settings WHERE key = 'v9_6_first_sell_anchor_migrated'").fetchone()
+    if not mig5_row:
+        conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('first_sell_anchor_mode', 'ON') ON CONFLICT(key) DO UPDATE SET value='ON'")
+        conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('fallback_floor', '0.0') ON CONFLICT(key) DO UPDATE SET value='0.0'")
+        conn.execute("INSERT OR IGNORE INTO intraday_settings (key, value) VALUES ('v9_6_first_sell_anchor_migrated', '1')")
     for k, v in DEFAULT_SESSION.items():
         conn.execute("INSERT OR IGNORE INTO daily_session_state (key, value) VALUES (?, ?)", (k, str(v)))
     conn.commit()
@@ -593,9 +602,9 @@ def get_morning_0930_price(trade_date: str, strike: int, option_type: str, expir
 
 def clear_locked_anchors(reason: str = "Cleared off-hours / stale lock") -> None:
     set_many_state({
-        "ce_strike": "0", "ce_token": "", "ce_sym": "", "ce_anchor_0930": "0.0",
+        "ce_strike": "0", "ce_token": "", "ce_sym": "", "ce_anchor_0930": "0.0", "ce_first_sell_anchor": "0.0",
         "ce_hedge_strike": "0", "ce_hedge_token": "", "ce_hedge_sym": "",
-        "pe_strike": "0", "pe_token": "", "pe_sym": "", "pe_anchor_0930": "0.0",
+        "pe_strike": "0", "pe_token": "", "pe_sym": "", "pe_anchor_0930": "0.0", "pe_first_sell_anchor": "0.0",
         "pe_hedge_strike": "0", "pe_hedge_token": "", "pe_hedge_sym": "",
         "anchor_locked_at": "",
         "anchor_source": "",
