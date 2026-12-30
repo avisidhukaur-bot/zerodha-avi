@@ -167,6 +167,26 @@ class TestST30CheennaEngine(unittest.TestCase):
             self.assertEqual(r2["action"], "REENTER_PRICE_CUT_BULLISH")
             mock_dep.assert_called_once()
 
+    def test_08_wait_for_supertrend_flip_skips_stale_and_deploys_on_flip(self):
+        st30.set_setting("st30_active", "ON", self.db_path)
+        st30.set_setting("wait_for_flip_from_regime", "BULLISH", self.db_path)
+
+        # Still BULLISH -> stays in CASH, keeps guard armed
+        with patch("st30_cheenna_engine.get_live_supertrend_30m", return_value={"status": "OK", "spot": 25280.0, "supertrend": 25217.45, "direction": "BULLISH", "candle_time": "2026-12-30 11:45"}), \
+             patch("st30_cheenna_engine.deploy_st30_spread") as mock_dep:
+            r1 = st30.evaluate_st30_pulse(force_pulse=True, db_path=self.db_path)
+            self.assertEqual(r1["action"], "WAIT_FOR_FLIP_FROM_BULLISH")
+            mock_dep.assert_not_called()
+            self.assertEqual(st30.get_setting("wait_for_flip_from_regime", "", self.db_path), "BULLISH")
+
+        # Flips to BEARISH -> clears guard and deploys BEARISH spread
+        with patch("st30_cheenna_engine.get_live_supertrend_30m", return_value={"status": "OK", "spot": 25200.0, "supertrend": 25350.0, "direction": "BEARISH", "candle_time": "2026-12-30 12:15"}), \
+             patch("st30_cheenna_engine.deploy_st30_spread", return_value={"success": True}) as mock_dep:
+            r2 = st30.evaluate_st30_pulse(force_pulse=True, db_path=self.db_path)
+            self.assertEqual(r2["action"], "DEPLOY_BEARISH")
+            mock_dep.assert_called_once()
+            self.assertEqual(st30.get_setting("wait_for_flip_from_regime", "", self.db_path), "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

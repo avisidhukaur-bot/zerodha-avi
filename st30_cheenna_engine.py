@@ -129,6 +129,7 @@ def init_st30_db(db_path: str = "") -> None:
         "sl_pct": "25.0",
         "expiry_month_mode": "T+1",
         "expiry_day15_roll": "ON",
+        "wait_for_flip_from_regime": "",
     }
     for k, v in defaults.items():
         cur.execute("INSERT OR IGNORE INTO st30_settings (key, value) VALUES (?, ?)", (k, v))
@@ -680,6 +681,14 @@ def evaluate_st30_pulse(force_pulse: bool = False, db_path: str = "") -> Dict[st
 
     # Case 1: Fresh start (no active or SL-stopped position)
     if pos is None:
+        wait_from = str(get_setting("wait_for_flip_from_regime", "", path) or "").strip().upper()
+        if wait_from and st_dir == wait_from:
+            act = f"WAIT_FOR_FLIP_FROM_{wait_from}"
+            _log_pulse(spot, st_val, st_dir, act, f"Wait-for-Flip ARMED (skipping stale {wait_from} trend @ {spot:.2f}, ST={st_val:.2f}). Staying in CASH until fresh SuperTrend flip.", path)
+            return {"status": "COMPLETED", "action": act, "spot": spot, "direction": st_dir}
+        if wait_from and st_dir != wait_from:
+            set_setting("wait_for_flip_from_regime", "", path)
+
         d_res = deploy_st30_spread(st_dir, spot, candle_time=c_time, db_path=path)
         act = f"DEPLOY_{st_dir}" if d_res.get("success") else "DEPLOY_FAIL"
         _log_pulse(spot, st_val, st_dir, act, f"Fresh ST(8,3.2) {st_dir} @ {spot:.2f} | {d_res.get('message','')}", path)
