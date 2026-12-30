@@ -603,6 +603,7 @@ def _build_candidate_for_expiry(spot: float, regime: str, expiry: str, total_del
     short_ltp = float(kite_executor.get_ltp(short_token, short_sym) or 0.0) if short_token else 0.0
     hedge_ltp = float(kite_executor.get_ltp(hedge_token, hedge_sym) or 0.0) if hedge_token else 0.0
     tokens_ok = bool(short_token and hedge_token)
+    liquidity_ok = bool(tokens_ok and short_ltp > 0.0 and hedge_ltp > 0.0)
     net_credit = round(max(0.0, short_ltp - hedge_ltp), 2) if tokens_ok else 0.0
 
     return {
@@ -625,6 +626,7 @@ def _build_candidate_for_expiry(spot: float, regime: str, expiry: str, total_del
         "short_delta": round(best_abs_delta, 4),
         "tokens_ok": tokens_ok,
         "pair_ok": pair_ok,
+        "liquidity_ok": liquidity_ok,
     }
 
 
@@ -640,7 +642,7 @@ def inspect_far_month_candidates(spot: float, regime: str, target_delta: float =
             "short_strike": 0, "short_token": "", "short_sym": "", "short_ltp": 0.0,
             "hedge_strike": 0, "hedge_token": "", "hedge_sym": "", "hedge_ltp": 0.0,
             "net_credit": 0.0, "max_risk": 500.0, "delta_ok": False, "delta_floor": total_delta,
-            "short_delta": 0.0, "tokens_ok": False, "pair_ok": False,
+            "short_delta": 0.0, "tokens_ok": False, "pair_ok": False, "liquidity_ok": False,
         }
 
     tried = []
@@ -650,7 +652,7 @@ def inspect_far_month_candidates(spot: float, regime: str, target_delta: float =
         cand = _build_candidate_for_expiry(spot, regime, exp, total_delta)
         if first_cand is None:
             first_cand = cand
-        if cand.get("pair_ok") and cand.get("delta_ok") and cand.get("tokens_ok"):
+        if cand.get("pair_ok") and cand.get("delta_ok") and cand.get("tokens_ok") and cand.get("liquidity_ok"):
             chosen = cand
             break
         tried.append({
@@ -658,6 +660,7 @@ def inspect_far_month_candidates(spot: float, regime: str, target_delta: float =
             "delta_ok": cand.get("delta_ok"),
             "tokens_ok": cand.get("tokens_ok"),
             "pair_ok": cand.get("pair_ok"),
+            "liquidity_ok": cand.get("liquidity_ok"),
         })
     if chosen is None:
         chosen = first_cand or _build_candidate_for_expiry(spot, regime, requested_expiry, total_delta)

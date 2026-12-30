@@ -444,6 +444,33 @@ class TestMACDFarEngineZerodha(unittest.TestCase):
             mock_deploy.assert_called_once()
             self.assertEqual(mfe.get_setting("wait_for_flip_from_regime"), "")
 
+    def test_17_option_b_skips_illiquid_zero_hedge_ltp_expiry(self):
+        df_sm = _df_security_master()
+        mfe.set_setting("expiry_month_mode", "T+2")
+        mfe.set_setting("expiry_day15_roll", "ON")
+
+        def _fake_search(expiry_date=None, strike_price=None, option_type=None, **kw):
+            return {"token": f"T{expiry_date}{strike_price}{option_type}", "trading_symbol": f"NIFTY_{expiry_date}_{strike_price}_{option_type}"}
+
+        def _fake_ltp(token, sym=""):
+            # Simulate illiquid 2027-03-30 hedge leg returning 0.0 LTP while 2027-02-23 has live quotes on both legs.
+            if "2027-03-30" in str(sym) and "25000_PE" in str(sym):
+                return 0.0
+            return 120.0
+
+        with patch.object(mfe.kite_executor, "_load_security_master", return_value=df_sm), \
+             patch.object(mfe.kite_executor, "search_option_symbol", side_effect=_fake_search), \
+             patch.object(mfe.kite_executor, "get_ltp", side_effect=_fake_ltp), \
+             patch("macd_far_engine.datetime") as mock_dt:
+            mock_dt.now.return_value = datetime(2026, 12, 21, 12, 20, 0, tzinfo=IST_FIXED)
+            mock_dt.strptime = datetime.strptime
+            cand = mfe.inspect_far_month_candidates(25427.25, "BULLISH", target_delta=0.35, month_mode="T+2")
+            self.assertEqual(cand["expiry_requested"], "2027-03-30")
+            self.assertEqual(cand["expiry"], "2027-02-23")
+            self.assertTrue(cand["expiry_fallback"])
+            self.assertTrue(cand["liquidity_ok"])
+            self.assertGreater(cand["hedge_ltp"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
