@@ -150,6 +150,52 @@ class TestIntradayV95WeeklyEntryAnchor(unittest.TestCase):
         cfg = idb.get_all_settings()
         self.assertEqual(cfg["fallback_floor"], "0.0")
         self.assertEqual(cfg["first_sell_anchor_mode"], "ON")
+        self.assertEqual(cfg["max_trades_per_side"], "3")
+        self.assertEqual(cfg["entry_buffer"], "2.0")
+        self.assertEqual(cfg["exit_buffer"], "2.0")
+
+    def test_08_v97_per_side_max_3_cap_blocks_4th_but_allows_other_side(self):
+        now = datetime.datetime(2026, 12, 31, 11, 5, 15, tzinfo=IST)
+        idb.set_many_state({
+            "trade_date": "2026-12-31", "last_reset_date": "2026-12-31",
+            "daily_armed": "ON", "day_locked": "NO", "target_expiry": "2027-01-12",
+            "ce_strike": "25300", "ce_token": "TC", "ce_sym": "NIFTY25300CE",
+            "ce_anchor_0930": "183.0", "ce_first_sell_anchor": "164.0", "ce_state": "FLAT", "ce_trades_today": "1",
+            "pe_strike": "25200", "pe_token": "TP", "pe_sym": "NIFTY25200PE",
+            "pe_anchor_0930": "221.0", "pe_first_sell_anchor": "222.0", "pe_state": "FLAT", "pe_trades_today": "3",
+            "last_eval_slot": "11:00",
+        })
+        idb.set_setting("use_static_hedge", "OFF")
+        # PE is at 200 (< 220) but already has 3 trades -> MUST be blocked; CE is at 150 (< 162) with 1 trade -> SELL CE!
+        with patch.object(ine.kite_executor, "ensure_logged_in", return_value=True), \
+             patch.object(ine, "get_batch_kite_ltps", return_value={"TC": 150.0, "TP": 200.0}), \
+             patch.object(ine, "_fetch_closed_5m_bar_close", return_value=0.0), \
+             patch.object(ine, "_execute_short_sell", return_value=True) as mock_sell, \
+             patch.object(ine.kite_executor, "get_nifty_spot", return_value=25250.0):
+            ine.evaluate_cycle(now_dt=now, force_cycle=True)
+            mock_sell.assert_called_once()
+            self.assertEqual(mock_sell.call_args[0][0], "ce")
+
+    def test_09_v97_buffer_2_rs_prevents_small_whipsaw_exit_and_entry(self):
+        now = datetime.datetime(2026, 12, 31, 11, 10, 15, tzinfo=IST)
+        idb.set_many_state({
+            "trade_date": "2026-12-31", "last_reset_date": "2026-12-31",
+            "daily_armed": "ON", "day_locked": "NO", "target_expiry": "2027-01-12",
+            "ce_strike": "25300", "ce_token": "TC", "ce_sym": "NIFTY25300CE",
+            "ce_anchor_0930": "183.0", "ce_first_sell_anchor": "164.0", "ce_state": "FLAT", "ce_trades_today": "1",
+            "pe_strike": "25200", "pe_token": "TP", "pe_sym": "NIFTY25200PE",
+            "pe_anchor_0930": "221.0", "pe_first_sell_anchor": "200.0", "pe_state": "SHORT", "pe_entry_price": "200.0", "pe_qty": "65", "pe_trades_today": "1",
+            "last_eval_slot": "11:05",
+        })
+        idb.set_setting("use_static_hedge", "OFF")
+        # PE LTP = 201.50 (only +1.50 above 200.0, within Rs 2.0 exit buffer) -> MUST NOT EXIT!
+        with patch.object(ine.kite_executor, "ensure_logged_in", return_value=True), \
+             patch.object(ine, "get_batch_kite_ltps", return_value={"TC": 180.0, "TP": 201.50}), \
+             patch.object(ine, "_fetch_closed_5m_bar_close", return_value=0.0), \
+             patch.object(ine, "_execute_cover_buy") as mock_cov, \
+             patch.object(ine.kite_executor, "get_nifty_spot", return_value=25250.0):
+            ine.evaluate_cycle(now_dt=now, force_cycle=True)
+            mock_cov.assert_not_called()
 
 
 if __name__ == "__main__":

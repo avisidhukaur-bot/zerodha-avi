@@ -2077,6 +2077,7 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
     hedge_close_with_spread = cfg_map.get("hedge_close_mode", "CLOSE_WITH_SPREAD").upper() == "CLOSE_WITH_SPREAD"
     single_side_only = cfg_map.get("single_side_only", "ON").upper() == "ON"
     max_decay_pct = float(cfg_map.get("max_entry_decay_pct", "0.0") or 0.0)
+    max_per_side = int(float(cfg_map.get("max_trades_per_side", "3") or 0))
     actions: List[str] = []
 
     slot_dt = _slot_dt_from_hm(now, slot_hm)
@@ -2123,6 +2124,10 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
             else:
                 eligible = []
                 for prefix, opt_label, opt_sig, opt_ltp, sig_tag in (("ce", "CE", ce_sig, ce_ltp, ce_tag), ("pe", "PE", pe_sig, pe_ltp, pe_tag)):
+                    trades_cnt = int(float(state.get(f"{prefix}_trades_today", "0") or 0))
+                    if max_per_side > 0 and trades_cnt >= max_per_side:
+                        actions.append(f"{opt_label} max {max_per_side}/side cap")
+                        continue
                     anc, anc_lbl = _active_wing_anchor(state, prefix)
                     cooldown_slot = state.get(f"{prefix}_cooldown_slot", "")
                     if opt_sig > 0 and anc > 0 and cooldown_slot != slot_hm and opt_sig < (anc - entry_buf):
@@ -2150,8 +2155,11 @@ def evaluate_cycle(now_dt: Optional[datetime.datetime] = None, force_cycle: bool
 
             if opt_sig > 0 and anc > 0:
                 if cur_state == "FLAT":
+                    trades_cnt = int(float(state.get(f"{prefix}_trades_today", "0") or 0))
                     if cooldown_slot == slot_hm:
                         actions.append(f"{opt_label} cooldown")
+                    elif max_per_side > 0 and trades_cnt >= max_per_side:
+                        actions.append(f"{opt_label} max {max_per_side}/side cap")
                     elif opt_sig < (anc - entry_buf):
                         decay_pct_val = ((anc - opt_sig) / anc) * 100.0
                         if max_decay_pct > 0.0 and decay_pct_val >= max_decay_pct:

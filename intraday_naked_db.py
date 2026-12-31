@@ -49,8 +49,9 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "midday_anchor_time": "11:30",     # Auto Mid-Day Snapshot capture time IST (or OFF for manual-only)
     "fallback_floor": "0.0",           # V9.6: Pure Near Rs 200 with zero floor
     "product_mode": "MIS",             # MIS (broker-guaranteed intraday) or NRML
-    "entry_buffer": "0.0",
-    "exit_buffer": "0.0",
+    "entry_buffer": "2.0",             # V9.7: Rs 2.0 entry buffer below Anchor
+    "exit_buffer": "2.0",              # V9.7: Rs 2.0 exit buffer above Anchor
+    "max_trades_per_side": "3",        # V9.7: Max 3 entries per side per day (CE max 3, PE max 3)
     "strict_5m_silent_mode": "ON",     # ON: 100% silent between 5-min bars
     "anchor_candle_mode": "EXACT_0930_OPEN",  # EXACT_0930_OPEN or BAR_0930_5M_CLOSE
     "hedge_close_mode": "CLOSE_WITH_SPREAD",  # CLOSE_WITH_SPREAD or HOLD_STATIC_ALL_DAY
@@ -249,6 +250,13 @@ def init_db() -> None:
         conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('first_sell_anchor_mode', 'ON') ON CONFLICT(key) DO UPDATE SET value='ON'")
         conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('fallback_floor', '0.0') ON CONFLICT(key) DO UPDATE SET value='0.0'")
         conn.execute("INSERT OR IGNORE INTO intraday_settings (key, value) VALUES ('v9_6_first_sell_anchor_migrated', '1')")
+    # One-time migration to v9.7 Per-Side Max 3 Trades Cap + Rs 2.0 Buffer
+    mig6_row = conn.execute("SELECT value FROM intraday_settings WHERE key = 'v9_7_cap3_buf2_migrated'").fetchone()
+    if not mig6_row:
+        conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('max_trades_per_side', '3') ON CONFLICT(key) DO UPDATE SET value='3'")
+        conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('entry_buffer', '2.0') ON CONFLICT(key) DO UPDATE SET value='2.0'")
+        conn.execute("INSERT INTO intraday_settings (key, value) VALUES ('exit_buffer', '2.0') ON CONFLICT(key) DO UPDATE SET value='2.0'")
+        conn.execute("INSERT OR IGNORE INTO intraday_settings (key, value) VALUES ('v9_7_cap3_buf2_migrated', '1')")
     for k, v in DEFAULT_SESSION.items():
         conn.execute("INSERT OR IGNORE INTO daily_session_state (key, value) VALUES (?, ?)", (k, str(v)))
     conn.commit()
