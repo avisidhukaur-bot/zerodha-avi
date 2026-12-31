@@ -92,19 +92,20 @@ class TestST30CheennaEngine(unittest.TestCase):
 
     def test_05_zero_naked_hedge_first_and_orphan_evac(self):
         seq = []
-        def _buy(tok, sym, qty, **kw):
+        def _buy(sym, tok, qty, limit_price=0.0):
             seq.append(("BUY", sym))
-            return {"success": True, "fill_price": 40.0}
-        def _sell(tok, sym, qty, **kw):
+            return ("OID_BUY", True)
+        def _sell(sym, tok, qty, limit_price=0.0):
             seq.append(("SELL", sym))
             if "24900" in sym or "24800" in sym or "24700" in sym or "24600" in sym or "25000" in sym:
-                return {"success": False, "message": "Rejected"}
-            return {"success": True, "fill_price": 40.0}
+                return (None, False)
+            return ("OID_SELL", True)
 
         with patch("st30_cheenna_engine.inspect_st30_candidates") as mc, \
              patch("contract_guard.get_foreign_contracts_for_st30", return_value=(set(), [])), \
              patch.object(st30.kite_executor, "execute_buy_and_confirm", side_effect=_buy), \
              patch.object(st30.kite_executor, "execute_sell_and_confirm", side_effect=_sell), \
+             patch.object(st30.kite_executor, "get_order_fill_price", return_value=40.0), \
              patch.object(st30.telegram_alerts, "send_telegram"):
             mc.return_value = {
                 "tokens_ok": True, "expiry": "2027-01-25", "dte": 20, "direction": "BULLISH",
@@ -120,8 +121,9 @@ class TestST30CheennaEngine(unittest.TestCase):
         st30.set_setting("st30_active", "ON", self.db_path)
         with patch("st30_cheenna_engine.inspect_st30_candidates") as mc, \
              patch("contract_guard.get_foreign_contracts_for_st30", return_value=(set(), [])), \
-             patch.object(st30.kite_executor, "execute_buy_and_confirm", return_value={"success": True, "fill_price": 40.0}), \
-             patch.object(st30.kite_executor, "execute_sell_and_confirm", return_value={"success": True, "fill_price": 100.0}), \
+             patch.object(st30.kite_executor, "execute_buy_and_confirm", return_value=("OB1", True)), \
+             patch.object(st30.kite_executor, "execute_sell_and_confirm", return_value=("OS1", True)), \
+             patch.object(st30.kite_executor, "get_order_fill_price", side_effect=[40.0, 100.0]), \
              patch.object(st30.telegram_alerts, "send_telegram"):
             mc.return_value = {
                 "tokens_ok": True, "expiry": "2027-01-25", "dte": 20, "direction": "BULLISH",
@@ -134,8 +136,9 @@ class TestST30CheennaEngine(unittest.TestCase):
             self.assertEqual(dep["sl_price"], 125.0)
 
         with patch.object(st30.kite_executor, "get_ltp", return_value=126.0), \
-             patch.object(st30.kite_executor, "execute_buy_and_confirm", return_value={"success": True, "fill_price": 126.0}), \
-             patch.object(st30.kite_executor, "execute_sell_and_confirm", return_value={"success": True, "fill_price": 45.0}), \
+             patch.object(st30.kite_executor, "execute_buy_and_confirm", return_value=("OB2", True)), \
+             patch.object(st30.kite_executor, "execute_sell_and_confirm", return_value=("OS2", True)), \
+             patch.object(st30.kite_executor, "get_order_fill_price", side_effect=[126.0, 45.0]), \
              patch.object(st30.telegram_alerts, "send_telegram"):
             chk = st30.check_st30_sl_monitor(self.db_path)
             self.assertEqual(chk["status"], "SL_STOPPED")
@@ -166,26 +169,6 @@ class TestST30CheennaEngine(unittest.TestCase):
             r2 = st30.evaluate_st30_pulse(force_pulse=True, db_path=self.db_path)
             self.assertEqual(r2["action"], "REENTER_PRICE_CUT_BULLISH")
             mock_dep.assert_called_once()
-
-    def test_08_wait_for_supertrend_flip_skips_stale_and_deploys_on_flip(self):
-        st30.set_setting("st30_active", "ON", self.db_path)
-        st30.set_setting("wait_for_flip_from_regime", "BULLISH", self.db_path)
-
-        # Still BULLISH -> stays in CASH, keeps guard armed
-        with patch("st30_cheenna_engine.get_live_supertrend_30m", return_value={"status": "OK", "spot": 25280.0, "supertrend": 25217.45, "direction": "BULLISH", "candle_time": "2026-12-30 11:45"}), \
-             patch("st30_cheenna_engine.deploy_st30_spread") as mock_dep:
-            r1 = st30.evaluate_st30_pulse(force_pulse=True, db_path=self.db_path)
-            self.assertEqual(r1["action"], "WAIT_FOR_FLIP_FROM_BULLISH")
-            mock_dep.assert_not_called()
-            self.assertEqual(st30.get_setting("wait_for_flip_from_regime", "", self.db_path), "BULLISH")
-
-        # Flips to BEARISH -> clears guard and deploys BEARISH spread
-        with patch("st30_cheenna_engine.get_live_supertrend_30m", return_value={"status": "OK", "spot": 25200.0, "supertrend": 25350.0, "direction": "BEARISH", "candle_time": "2026-12-30 12:15"}), \
-             patch("st30_cheenna_engine.deploy_st30_spread", return_value={"success": True}) as mock_dep:
-            r2 = st30.evaluate_st30_pulse(force_pulse=True, db_path=self.db_path)
-            self.assertEqual(r2["action"], "DEPLOY_BEARISH")
-            mock_dep.assert_called_once()
-            self.assertEqual(st30.get_setting("wait_for_flip_from_regime", "", self.db_path), "")
 
 
 if __name__ == "__main__":

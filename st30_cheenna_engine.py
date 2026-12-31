@@ -129,7 +129,6 @@ def init_st30_db(db_path: str = "") -> None:
         "sl_pct": "25.0",
         "expiry_month_mode": "T+1",
         "expiry_day15_roll": "ON",
-        "wait_for_flip_from_regime": "",
     }
     for k, v in defaults.items():
         cur.execute("INSERT OR IGNORE INTO st30_settings (key, value) VALUES (?, ?)", (k, v))
@@ -499,6 +498,22 @@ def inspect_st30_candidates(
 # 4. SPREAD EXECUTION (HEDGE-FIRST ENTRY / COVER-FIRST EXIT / +25% SL)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _exec_st30_leg(is_buy: bool, sym: str, tok: str, qty: int, fallback_ltp: float) -> Dict[str, Any]:
+    """Executes one NRML leg via real KiteExecutor signature (sym, tok, qty) -> (oid, ok)."""
+    fn = kite_executor.execute_buy_and_confirm if is_buy else kite_executor.execute_sell_and_confirm
+    res = fn(sym, tok, qty)
+    if isinstance(res, dict):
+        return res
+    oid, ok = res
+    if not ok:
+        err = getattr(kite_executor, "last_order_error", "Order rejected or unfilled")
+        return {"success": False, "order_id": oid, "fill_price": 0.0, "message": str(err)}
+    fill = float(kite_executor.get_order_fill_price(oid) or 0.0) if oid else 0.0
+    if fill <= 0:
+        fill = float(fallback_ltp or 0.0)
+    return {"success": True, "order_id": oid, "fill_price": fill, "message": "OK"}
+
+
 def deploy_st30_spread(direction: str, entry_spot: float, candle_time: str = "", db_path: str = "") -> Dict[str, Any]:
     path = db_path or DB_PATH
     init_st30_db(path)
@@ -523,22 +538,16 @@ def deploy_st30_spread(direction: str, entry_spot: float, candle_time: str = "",
     sl_pct = float(get_setting("sl_pct", "25.0", path) or 25.0)
 
     # 1. BUY Hedge FIRST
-    h_res = kite_executor.execute_buy_and_confirm(
-        cand["hedge_token"], cand["hedge_sym"], qty, product="NRML", tag="ST30CHEENNA"
-    )
+    h_res = _exec_st30_leg(True, cand["hedge_sym"], cand["hedge_token"], qty, cand["hedge_ltp"])
     if not h_res.get("success"):
         return {"success": False, "message": f"Hedge BUY failed: {h_res.get('message')}"}
     h_fill = float(h_res.get("fill_price") or cand["hedge_ltp"])
 
     # 2. SELL Short SECOND
-    s_res = kite_executor.execute_sell_and_confirm(
-        cand["short_token"], cand["short_sym"], qty, product="NRML", tag="ST30CHEENNA"
-    )
+    s_res = _exec_st30_leg(False, cand["short_sym"], cand["short_token"], qty, cand["short_ltp"])
     if not s_res.get("success"):
         # Evacuate orphan hedge immediately!
-        kite_executor.execute_sell_and_confirm(
-            cand["hedge_token"], cand["hedge_sym"], qty, product="NRML", tag="ST30CHEENNA"
-        )
+        _exec_st30_leg(False, cand["hedge_sym"], cand["hedge_token"], qty, cand["hedge_ltp"])
         telegram_alerts.send_telegram(
             f"🚨 <b>ST30 CHEENNA ORPHAN HEDGE EVACUATED</b>\nShort sell failed for {cand['short_sym']}: {s_res.get('message')}",
             alert_key="st30_orphan_evac",
@@ -585,9 +594,7 @@ def close_st30_spread(pos: Dict[str, Any], reason: str, new_state: str = "CLOSED
     qty = int(pos["quantity"])
 
     # 1. COVER Short FIRST
-    s_res = kite_executor.execute_buy_and_confirm(
-        pos["short_token"], pos["short_sym"], qty, product="NRML", tag="ST30CHEENNA"
-    )
+    s_res = _exec_st30_leg(True, pos["short_sym"], pos["short_token"], qty, pos["short_entry_price"])
     if not s_res.get("success"):
         telegram_alerts.send_telegram(
             f"🛑 <b>ST30 SHORT COVER FAILED</b> for {pos['short_sym']}: {s_res.get('message')}. Hedge NOT sold!",
@@ -597,9 +604,7 @@ def close_st30_spread(pos: Dict[str, Any], reason: str, new_state: str = "CLOSED
     s_exit = float(s_res.get("fill_price") or pos["short_entry_price"])
 
     # 2. SELL Hedge SECOND
-    h_res = kite_executor.execute_sell_and_confirm(
-        pos["hedge_token"], pos["hedge_sym"], qty, product="NRML", tag="ST30CHEENNA"
-    )
+    h_res = _exec_st30_leg(False, pos["hedge_sym"], pos["hedge_token"], qty, pos["hedge_entry_price"])
     h_exit = float(h_res.get("fill_price") or pos["hedge_entry_price"]) if h_res.get("success") else float(pos["hedge_entry_price"])
 
     pnl = round(((float(pos["short_entry_price"]) - s_exit) + (h_exit - float(pos["hedge_entry_price"]))) * qty, 2)
@@ -681,14 +686,6 @@ def evaluate_st30_pulse(force_pulse: bool = False, db_path: str = "") -> Dict[st
 
     # Case 1: Fresh start (no active or SL-stopped position)
     if pos is None:
-        wait_from = str(get_setting("wait_for_flip_from_regime", "", path) or "").strip().upper()
-        if wait_from and st_dir == wait_from:
-            act = f"WAIT_FOR_FLIP_FROM_{wait_from}"
-            _log_pulse(spot, st_val, st_dir, act, f"Wait-for-Flip ARMED (skipping stale {wait_from} trend @ {spot:.2f}, ST={st_val:.2f}). Staying in CASH until fresh SuperTrend flip.", path)
-            return {"status": "COMPLETED", "action": act, "spot": spot, "direction": st_dir}
-        if wait_from and st_dir != wait_from:
-            set_setting("wait_for_flip_from_regime", "", path)
-
         d_res = deploy_st30_spread(st_dir, spot, candle_time=c_time, db_path=path)
         act = f"DEPLOY_{st_dir}" if d_res.get("success") else "DEPLOY_FAIL"
         _log_pulse(spot, st_val, st_dir, act, f"Fresh ST(8,3.2) {st_dir} @ {spot:.2f} | {d_res.get('message','')}", path)
